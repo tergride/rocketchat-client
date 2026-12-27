@@ -115,6 +115,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer) })
     <header>
       <button v-if="app.ui.compact" class="icon" :aria-label="ws.state.previousPanel ? 'Назад к списку' : 'Назад в комнату'" @click="ws.backPanel()"><ArrowLeft class="lg"/></button>
       <h3 class="grow">{{ titles[panel] }}</h3>
+      <button v-if="panel === 'thread' && ws.root" class="icon" title="К исходному сообщению" aria-label="К исходному сообщению" @click="ws.jump(ws.root!)"><Hash/></button>
       <button v-if="panel === 'thread' && ws.root" class="icon" :title="ws.root.following ? 'Не следить за тредом' : 'Следить за тредом'"
         :aria-label="ws.root.following ? 'Не следить за тредом' : 'Следить за тредом'" :disabled="!ws.online" @click="ws.run(() => ws.flag(ws.root!, 'follow'))">
         <BellOff v-if="ws.root.following"/><Bell v-else/>

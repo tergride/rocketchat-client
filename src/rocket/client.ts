@@ -98,13 +98,13 @@ export class RocketClient implements Client {
     return Promise.all(decodeMessages(data, this.auth.userId, rid).map(message => this.encryption.read(message)))
   }
 
-  async history(room: Room, before?: number): Promise<Page> {
+  async history(room: Room, before?: number, offset?: number): Promise<Page> {
     const data = await this.api.get(apiGroup(room) + '.history', {
       roomId: room.id, count: pageSize, latest: before ? iso(before) : undefined,
-      inclusive: false, showThreadMessages: false,
+      inclusive: !!before, offset, showThreadMessages: false,
     })
     const messages = await this.messages(data.messages, room.id)
-    return { messages, more: more(data, messages.length) }
+    return { messages, more: more(data, messages.length, offset) }
   }
 
   async changes(rid: string, since: number) {

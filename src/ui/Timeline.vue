@@ -1,12 +1,8 @@
-<script lang="ts">
-const positions = new WeakMap<Workspace, Map<string, { mid: string; top: number }>>()
-</script>
-
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowDown, CloudOff, Hash, LoaderCircle, LockKeyhole, RefreshCw, UploadCloud } from '@lucide/vue'
 import type { Message } from '../domain/model'
-import { draftKey, inTimeline } from '../domain/history'
+import { inTimeline } from '../domain/history'
 import { threadCount } from '../domain/threads'
 import type { Workspace } from '../app/workspace'
 import { app } from '../app/store'
@@ -27,15 +23,18 @@ const { ws, thread } = props
 const rid = ws.state.current
 const room = computed(() => ws.findRoom(rid))
 const locked = computed(() => room.value?.encrypted && room.value.keyState !== 'ready')
-const area = draftKey(rid, thread)
-const positionsForAccount = positions.get(ws) ?? new Map<string, { mid: string; top: number }>()
-positions.set(ws, positionsForAccount)
 const messages = computed(() => ws.feeds.get(rid).filter(m => thread ? m.thread === thread : inTimeline(m)))
-const visible = ref(100)
-const rendered = computed(() => messages.value.slice(-visible.value))
+const capacity = 130
+const firstId = ref('')
+const start = computed(() => {
+  const pos = firstId.value ? messages.value.findIndex(message => message.id === firstId.value) : -1
+  return pos >= 0 ? pos : Math.max(0, messages.value.length - capacity)
+})
+const rendered = computed(() => messages.value.slice(start.value, start.value + capacity))
+const newer = computed(() => start.value + capacity < messages.value.length)
 const pending = computed(() => ws.state.queue.filter(item => item.rid === rid && (thread ? item.thread === thread : !item.thread || item.mirror)))
 const loading = computed(() => thread ? ws.state.threadLoading : ws.feeds.loading.has(rid))
-const localMore = computed(() => messages.value.length > visible.value)
+const localMore = computed(() => start.value > 0)
 const more = computed(() => localMore.value || ws.online && (thread ? ws.state.threadMore : ws.feeds.sync.get(rid)?.more))
 const unseen = ref(thread && room.value ? threadCount(room.value, thread)?.since ?? 0 : room.value?.unread && room.value.lastRead ? room.value.lastRead : 0)
 const firstUnread = computed(() => unseen.value && messages.value.find(m => m.time > unseen.value && m.author.id !== ws.user.id)?.id)
@@ -74,67 +73,102 @@ function markRead() {
 
 function atEnd() {
   const el = scroller.value
-  return !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 72
+  return !!el && !newer.value && el.scrollHeight - el.scrollTop - el.clientHeight < 72
 }
-function remember() {
+function firstVisible() {
   const el = scroller.value
-  if (!el || !initialized || scrolling || !userMoved) return
+  if (!el) return
+  const top = el.getBoundingClientRect().top
+  for (const row of el.querySelectorAll<HTMLElement>('[data-mid]')) {
+    if (!row.dataset.mid || !rows.has(row.dataset.mid)) continue
+    const rect = row.getBoundingClientRect()
+    if (rect.bottom >= top) return { mid: row.dataset.mid, top: rect.top - top }
+  }
+}
+
+function remember() {
+  if (!scroller.value || !initialized || scrolling || !userMoved) return
   bottom.value = atEnd()
   if (bottom.value) {
-    positionsForAccount.delete(area)
+    firstId.value = ''
+    ws.feeds.remember(rid, thread)
     markRead()
     return
   }
-  const top = el.getBoundingClientRect().top
-  const first = [...el.querySelectorAll<HTMLElement>('[data-mid]')].find(row => row.getBoundingClientRect().bottom >= top)
-  if (first?.dataset.mid) positionsForAccount.set(area, { mid: first.dataset.mid, top: first.getBoundingClientRect().top - top })
+  const first = firstVisible()
+  if (!first) return
+  if (!firstId.value && rendered.value.length === capacity) firstId.value = rendered.value[0]!.id
+  ws.feeds.remember(rid, thread, first)
 }
 
 function toBottom() {
-  const el = scroller.value
-  if (el) el.scrollTop = el.scrollHeight
-  positionsForAccount.delete(area)
+  firstId.value = ''
+  ws.feeds.remember(rid, thread)
   bottom.value = true
   userMoved = false
-  markRead()
+  void nextTick(() => {
+    const el = scroller.value
+    if (el && bottom.value) el.scrollTop = el.scrollHeight
+    markRead()
+  })
 }
+
+function include(pos: number) {
+  if (pos >= start.value && pos < start.value + capacity) return
+  const first = Math.max(0, Math.min(pos - 40, messages.value.length - capacity))
+  firstId.value = messages.value[first]?.id ?? ''
+}
+
 function restore() {
   const el = scroller.value
-  const saved = positionsForAccount.get(area)
+  const saved = ws.feeds.position(rid, thread)
   if (!el || scrolling) return
   if (saved) {
     const target = rows.get(saved.mid)?.$el as HTMLElement | undefined
     if (target) {
-      el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.top
+      userMoved = true
       bottom.value = false
+      el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.top
       return
     }
-    if (!rendered.value.length) return
+    const pos = messages.value.findIndex(m => m.id === saved.mid)
+    if (pos >= 0) {
+      include(pos)
+      void nextTick(() => { if (rows.has(saved.mid)) restore() })
+      return
+    }
+    if (!messages.value.length || loading.value) return
+    ws.feeds.remember(rid, thread)
   }
   if (bottom.value) toBottom()
 }
-async function older() {
-  if (loading.value || !scroller.value || !room.value) return
+
+async function shift(direction: 'older' | 'newer') {
+  if (loading.value || scrolling || !scroller.value || !room.value) return
   const el = scroller.value
-  const before = el.scrollHeight
-  const y = el.scrollTop
+  const anchor = firstVisible()
+  const first = rendered.value[0]?.id
   scrolling = true
-  if (localMore.value) visible.value += 70
-  else {
-    visible.value += 50
-    if (thread) await ws.moreThread()
-    else await ws.run(() => ws.feeds.older(room.value!))
-  }
-  await nextTick()
-  el.scrollTop = y + el.scrollHeight - before
-  scrolling = false
+  try {
+    if (direction === 'older' && !localMore.value) {
+      if (thread) await ws.moreThread()
+      else await ws.run(() => ws.feeds.older(room.value!))
+    }
+    const index = messages.value.findIndex(m => m.id === first)
+    const next = Math.max(0, index + (direction === 'older' ? -60 : 60))
+    firstId.value = next + capacity >= messages.value.length ? '' : messages.value[next]?.id ?? ''
+    await nextTick()
+    const target = anchor && rows.get(anchor.mid)?.$el as HTMLElement | undefined
+    if (anchor && target) el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.top
+    userMoved = true
+  } finally { scrolling = false }
   remember()
 }
 async function showMessage(id: string) {
   if (!thread && ws.state.thread) return
   const pos = messages.value.findIndex(m => m.id === id)
   if (pos < 0) return
-  visible.value = Math.max(visible.value, messages.value.length - pos + 15)
+  include(pos)
   await nextTick()
   const target = rows.get(id)?.$el as HTMLElement | undefined
   if (!target) return
@@ -170,11 +204,10 @@ watch(() => [app.ui.dialog, ws.state.panel, thread && room.value?.threadUnread.i
 onMounted(async () => {
   await nextTick()
   if (!body.value || !scroller.value) return
-  const saved = positionsForAccount.get(area)
+  const saved = ws.feeds.position(rid, thread)
   if (saved) {
-    userMoved = true
     const pos = messages.value.findIndex(m => m.id === saved.mid)
-    if (pos >= 0) visible.value = Math.max(visible.value, messages.value.length - pos + 15)
+    if (pos >= 0) include(pos)
     await nextTick()
   }
   initialized = true
@@ -187,6 +220,7 @@ onMounted(async () => {
   document.addEventListener('visibilitychange', markRead)
 })
 onBeforeUnmount(() => {
+  ws.feeds.savePosition(rid)
   observer?.disconnect()
   clearTimeout(reader)
   clearTimeout(flashTimer)
@@ -213,7 +247,7 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
             <div class="separator thread-split">{{ rendered.length ? 'Ответы · ' + dayLabel(rendered[0]!.time) : 'Ответы' }}</div>
           </template>
           <div v-if="loading && !rendered.length || more && !locked" class="history-control">
-            <button v-if="more" class="link" :disabled="loading" @click="older"><LoaderCircle v-if="loading" class="spinner sm"/> Загрузить предыдущие</button>
+            <button v-if="more" class="link" :disabled="loading" @click="shift('older')"><LoaderCircle v-if="loading" class="spinner sm"/> Загрузить предыдущие</button>
             <LoaderCircle v-else class="spinner" />
           </div>
           <div v-if="!rendered.length && !loading && (!pending.length || locked)" class="empty">
@@ -240,7 +274,10 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
             <MessageRow :ref="component => bindRow(message, component)" :ws="ws" :message="message" :thread="!!thread"
               :grouped="grouped(message, rendered[index - 1])" :class="{ focused: message.id === focused }" @quote="quote"/>
           </template>
-          <QueueItem v-for="post of pending" :key="post.id" :ws="ws" :post="post"/>
+          <div v-if="newer" class="history-control">
+            <button class="link" :disabled="loading" @click="shift('newer')">Показать следующие</button>
+          </div>
+          <QueueItem v-for="post of newer ? [] : pending" :key="post.id" :ws="ws" :post="post"/>
         </div>
       </div>
       <button v-if="!bottom" class="down icon" aria-label="К последним сообщениям" @click="toBottom"><ArrowDown/></button>

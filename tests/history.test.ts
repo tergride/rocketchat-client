@@ -59,6 +59,57 @@ describe('room history synchronization', () => {
     expect(feeds.sync.get(active.id)?.more).toBe(false)
   })
 
+  it('skips pages already covered by the overlapping sync without skipping earlier edits', async () => {
+    const history = vi.fn(async (_room, before?: number): Promise<Page> => before
+      ? { messages: [], more: false }
+      : { messages: [message('recent', { time: 59000 })], more: true })
+    const { feeds, active } = setup({
+      history, serverTime: () => 60000,
+      changes: async () => ({ updated: [
+        message('recent', { time: 59000 }), message('included', { time: 55555 }),
+        message('edit', { time: 53500 }), message('reply', { time: 55111, thread: 'root' }),
+      ], deleted: [] }),
+    })
+    await feeds.refresh(active.id)
+    await feeds.refresh(active.id)
+    await feeds.older(active)
+    expect(history).toHaveBeenLastCalledWith(active, 55555)
+  })
+
+  it('includes millisecond ties at page boundaries and stops on a repeated page', async () => {
+    const same = ['a', 'b', 'c', 'd'].map(id => message(id, { time: 600 }))
+    const history = vi.fn(async (_room, _before?: number, offset = 0): Promise<Page> =>
+      ({ messages: same.slice(Math.min(offset, 2), Math.min(offset, 2) + 2), more: true }))
+    const { feeds, active } = setup({
+      history, serverTime: () => 60000, changes: async () => ({ updated: [], deleted: [] }),
+    })
+    await feeds.refresh(active.id)
+    await feeds.older(active)
+    expect(feeds.sync.get(active.id)?.oldestOffset).toBe(2)
+    await feeds.older(active)
+    expect(history).toHaveBeenLastCalledWith(active, 600, 2)
+    expect(feeds.get(active.id).map(m => m.id).sort()).toEqual(['a', 'b', 'c', 'd'])
+    await feeds.older(active)
+    expect(feeds.sync.get(active.id)?.more).toBe(false)
+  })
+
+  it('keeps main and thread reading positions independent across refresh and purge', async () => {
+    const { feeds, active } = setup({
+      history: async () => ({ messages: [message('root')], more: false }), serverTime: () => 60000,
+      changes: async () => ({ updated: [], deleted: [] }),
+    })
+    await feeds.refresh(active.id)
+    feeds.remember(active.id, undefined, { mid: 'root', top: -21 })
+    feeds.remember(active.id, 'root', { mid: 'reply', top: -13 })
+    await feeds.refresh(active.id)
+    expect(feeds.position(active.id)?.top).toBe(-21)
+    feeds.remember(active.id)
+    expect(feeds.position(active.id)).toBeUndefined()
+    expect(feeds.position(active.id, 'root')?.mid).toBe('reply')
+    feeds.reset(active.id)
+    expect(feeds.position(active.id, 'root')).toBeUndefined()
+  })
+
   it('does not reinsert a deleted message when a history request finishes late', async () => {
     let finish!: (page: Page) => void
     const waiting = new Promise<Page>(resolve => { finish = resolve })

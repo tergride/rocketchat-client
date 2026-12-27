@@ -224,7 +224,7 @@ export interface Client {
   serverTime?(): number
   settings?(): Promise<Server>
   rooms(): Promise<Room[]>
-  history(room: Room, before?: number): Promise<Page>
+  history(room: Room, before?: number, offset?: number): Promise<Page>
   changes(rid: string, since: number): Promise<Changes>
   get(id: string): Promise<Message>
   send(item: Outgoing): Promise<Message>

@@ -1,7 +1,7 @@
 import { shallowReactive } from 'vue'
 import { inTimeline, preview, reconcile, syncOrder } from '../domain/history'
 import type { Changes, Client, Message, Room } from '../domain/model'
-import type { AccountStorage, RoomSync } from '../storage/database'
+import type { AccountStorage, ReadingPosition, RoomSync } from '../storage/database'
 import { ClientError, problem } from '../rocket/errors'
 
 interface FeedOptions {
@@ -26,6 +26,7 @@ export class Feeds {
   private generation = new Map<string, number>()
   private timer?: ReturnType<typeof setTimeout>
   private readonly backlog = new Set<string>()
+  private readonly positionTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private processing = false
   private stopped = false
   private cycle = 0
@@ -48,6 +49,31 @@ export class Feeds {
   }
 
   get(rid: string) { return this.messages.get(rid) ?? [] }
+
+  position(rid: string, thread?: string) {
+    return this.sync.get(rid)?.positions?.find(entry => entry.thread === thread)
+  }
+
+  remember(rid: string, thread?: string, value?: ReadingPosition) {
+    if (this.stopped || !this.messages.has(rid)) return
+    const existing = this.position(rid, thread)
+    if (value?.mid === existing?.mid && value?.top === existing?.top) return
+    const cursor = this.cursor(rid)
+    const positions = (cursor.positions ?? []).filter(entry => entry.thread !== thread)
+    if (value) positions.push({ ...value, thread })
+    this.sync.set(rid, { ...cursor, positions })
+    if (!this.io.disk) return
+    clearTimeout(this.positionTimers.get(rid))
+    this.positionTimers.set(rid, setTimeout(() => this.savePosition(rid), 280))
+  }
+
+  savePosition(rid: string) {
+    const timer = this.positionTimers.get(rid)
+    if (!timer) return
+    clearTimeout(timer)
+    this.positionTimers.delete(rid)
+    void this.persist(rid, [], []).catch(() => undefined)
+  }
 
   async load(rid: string, view = false) {
     const epoch = this.generation.get(rid) ?? 0
@@ -95,13 +121,13 @@ export class Feeds {
     const previous = this.get(rid)
     const old = new Map(previous.map(m => [m.id, m]))
     const updated = changes.updated.filter(m => !blocked.has(m.id) && m.rid === rid && (!old.has(m.id) || old.get(m.id)!.updated <= m.updated))
-    const result = reconcile(previous, { updated, deleted: changes.deleted }, rid)
+    const result = updated.length || changes.deleted.length ? reconcile(previous, { updated, deleted: changes.deleted }, rid) : previous
     const last = previous.findLast(inTimeline)
     this.messages.set(rid, result)
     this.preview(rid, !!last && blocked.has(last.id))
     for (const message of updated) this.io.received(message)
     const before = this.cursor(rid)
-    if (next) this.sync.set(rid, { ...next, viewed: Math.max(next.viewed, before.viewed) })
+    if (next) this.sync.set(rid, { ...next, positions: before.positions, viewed: Math.max(next.viewed, before.viewed) })
     try {
       const changed = result.filter(m => old.get(m.id) !== m)
       await this.persist(rid, changed, changes.deleted)
@@ -139,22 +165,32 @@ export class Feeds {
       let changes: Changes = { updated: [], deleted: [] }
       let more = cursor.more
       let oldest = cursor.oldest
+      let oldestOffset = cursor.oldestOffset
       const cached = this.get(rid)
       if (!cached.length && rid !== this.io.current() && this.io.disk) {
         this.sync.delete(rid)
         return
       }
-      if (cursor.since && cached.length) {
-        changes = await this.io.client.changes(rid, Math.min(cursor.since, since))
-      }
+      const from = Math.min(cursor.since, since)
+      if (from && cached.length) changes = await this.io.client.changes(rid, from)
       if (!cursor.since || !cached.length || !oldest || !cached.some(message => message.time === oldest)) {
         const page = await this.io.client.history(room)
         changes.updated = [...page.messages, ...changes.updated]
         more = page.more
         oldest = oldestTime(page.messages)
+        oldestOffset = undefined
+      }
+      // The unpaginated lastUpdate response covers all new messages after this checkpoint.
+      // Older edits and isolated search hits must never move the history boundary.
+      if (from && oldest && oldest > from) {
+        const boundary = oldestTime(changes.updated.filter(message => message.time > from && inTimeline(message)))
+        if (boundary && boundary < oldest) {
+          oldest = boundary
+          oldestOffset = undefined
+        }
       }
       if (!this.allowed(rid, epoch)) return
-      await this.apply(rid, changes, { rid, since, viewed: cursor.viewed || Date.now(), more, oldest })
+      await this.apply(rid, changes, { rid, since, viewed: cursor.viewed || Date.now(), more, oldest, oldestOffset })
       this.stale.delete(rid)
     } catch (error) {
       if (!this.allowed(rid, epoch)) return
@@ -165,7 +201,7 @@ export class Feeds {
         try {
           const page = await this.io.client.history(room)
           if (this.allowed(rid, epoch)) await this.apply(rid, { updated: page.messages, deleted: [] },
-            { ...this.cursor(rid), oldest: oldestTime(page.messages), more: page.more })
+            { ...this.cursor(rid), oldest: oldestTime(page.messages), oldestOffset: undefined, more: page.more })
         } catch (fallback) { this.io.error(problem(fallback), rid !== this.io.current()) }
       } else this.io.error(failure, rid !== this.io.current())
     }
@@ -176,14 +212,20 @@ export class Feeds {
     if (this.loading.has(rid) || !this.io.online()) return
     const epoch = this.generation.get(rid) ?? 0
     // A search hit or an edit may be much older than the contiguous history window.
-    const before = this.cursor(rid).oldest
+    const { oldest: before, oldestOffset: offset } = this.cursor(rid)
     this.loading.add(rid)
     try {
-      const page = await this.io.client.history(room, before)
+      const page = offset ? await this.io.client.history(room, before, offset) : await this.io.client.history(room, before)
       if (!this.allowed(rid, epoch)) return
       const oldest = oldestTime(page.messages) ?? before
-      const more = page.more && oldest !== undefined && (!before || oldest < before)
-      await this.apply(rid, { updated: page.messages, deleted: [] }, { ...this.cursor(rid), oldest, more })
+      // Include the boundary again so replies with the same millisecond are not skipped.
+      // Only a full page of equal timestamps needs a nonzero offset.
+      const tied = before !== undefined && oldest === before && page.messages.length > 0
+      const seen = tied && offset ? new Set(this.get(rid).map(message => message.id)) : undefined
+      const more = page.more && oldest !== undefined && (!before || oldest < before ||
+        tied && (!seen || page.messages.some(message => !seen.has(message.id))))
+      const oldestOffset = tied && more ? (offset ?? 0) + page.messages.length : undefined
+      await this.apply(rid, { updated: page.messages, deleted: [] }, { ...this.cursor(rid), oldest, oldestOffset, more })
     } finally { this.loading.delete(rid) }
   }
 
@@ -212,6 +254,8 @@ export class Feeds {
   }
 
   reset(rid: string) {
+    clearTimeout(this.positionTimers.get(rid))
+    this.positionTimers.delete(rid)
     this.backlog.delete(rid)
     this.generation.set(rid, (this.generation.get(rid) ?? 0) + 1)
     this.tasks.delete(rid)
@@ -231,11 +275,14 @@ export class Feeds {
   }
 
   stop() {
+    for (const rid of this.positionTimers.keys()) this.savePosition(rid)
     this.stopped = true
     this.clear()
   }
 }
 
 function oldestTime(messages: Message[]) {
-  return messages.length ? Math.min(...messages.map(message => message.time)) : undefined
+  let oldest: number | undefined
+  for (const message of messages) if (oldest === undefined || message.time < oldest) oldest = message.time
+  return oldest
 }

@@ -31,7 +31,16 @@ function open(name: string) {
 type Database = Awaited<ReturnType<typeof open>>
 type Write = { meta: Metadata; body: Sealed | Blob }
 type Filter = 'history' | 'media' | MediaKind | 'account'
-export interface RoomSync { rid: string; since: number; viewed: number; more: boolean; oldest?: number }
+export interface ReadingPosition { mid: string; top: number; thread?: string }
+export interface RoomSync {
+  rid: string
+  since: number
+  viewed: number
+  more: boolean
+  oldest?: number
+  oldestOffset?: number
+  positions?: ReadingPosition[]
+}
 export interface SavedDraft { key: string; draft: Draft }
 const address = (account: string, type: EntryKind, key: string) => JSON.stringify([account, type, key])
 const blocked = () => new ClientError('storage', 'Не удалось сохранить данные. Проверьте свободное место и доступ к хранилищу.')
@@ -107,6 +116,13 @@ export class DeviceStorage {
 
   async group(key: string) { return (await this.db()).getAllFromIndex('meta', 'group', key) }
   async get(id: string) { return (await this.db()).get('body', id) }
+
+  async batch(rows: Metadata[]) {
+    const tx = (await this.db()).transaction('body')
+    const reads = rows.map(row => tx.store.get(row.id))
+    const [values] = await Promise.all([Promise.all(reads), tx.done])
+    return values
+  }
 
   async commit(put: Write[], remove: string[] = [], outboxLimit?: number) {
     if (!put.length && !remove.length) return
@@ -216,7 +232,10 @@ export class AccountStorage {
     const rows = await this.db.group(this.id(kind, rid))
     const result: T[] = []
     for (let i = 0; i < rows.length; i += 100) {
-      const items = await Promise.all(rows.slice(i, i + 100).map(row => this.read<T>(row.id)))
+      const batch = rows.slice(i, i + 100)
+      const values = await this.db.batch(batch)
+      const items = await Promise.all(values.map((value, index) =>
+        !value || value instanceof Blob ? undefined : unseal<T>(this.key, batch[index]!.id, value)))
       for (const item of items) if (item !== undefined) result.push(item)
     }
     return result
