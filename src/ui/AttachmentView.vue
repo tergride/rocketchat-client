@@ -1,0 +1,141 @@
+<script setup lang="ts">
+import { computed, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { Download, FileText, Image, LoaderCircle, Music, Play, X, ZoomIn } from '@lucide/vue'
+import { app } from '../app/store'
+import type { Workspace } from '../app/workspace'
+import { attachment, cachedAttachment, saveFile, thumbnail } from '../app/media'
+import { deviceStatus } from '../app/device'
+import type { Attachment } from '../domain/model'
+import { canDownload, sizeLabel } from '../domain/settings'
+import { problem } from '../rocket/errors'
+import { useAndroidBack } from './androidBack'
+
+const props = defineProps<{ ws: Workspace; rid: string; file: Attachment; compact?: boolean }>()
+const holder = ref<HTMLElement>()
+const viewer = ref<HTMLDialogElement>()
+const viewing = ref(false)
+useAndroidBack(() => viewing.value, 8, () => viewer.value?.close())
+const source = ref('')
+const data = shallowRef<Blob>()
+const busy = ref(false)
+const failed = ref(false)
+const preview = ref('')
+const kind = computed(() => props.file.kind)
+const inline = computed(() => !!source.value && !props.compact && ['image', 'video', 'audio'].includes(kind.value))
+let observer: IntersectionObserver | undefined
+let closed = false
+
+async function load(auto = false) {
+  if (busy.value || data.value || closed) return
+  const file = props.file
+  busy.value = true
+  failed.value = false
+  try {
+    let blob: Blob | undefined
+    const rules = app.preferences.loading[(await deviceStatus()).network]
+    if (closed) return
+    if (auto && (props.compact || !canDownload(rules, file.kind, file.size))) {
+      blob = await cachedAttachment(props.ws, props.rid, file)
+      if (!blob && file.thumb && rules.thumbnail) {
+        const small = await thumbnail(props.ws, props.rid, file, rules.thumbnail).catch(() => undefined)
+        if (small && !closed) preview.value = URL.createObjectURL(small)
+      }
+    } else blob = await attachment(props.ws, props.rid, file, auto, rules[file.kind])
+    if (closed || !blob || props.ws.closedSession || !props.ws.findRoom(props.rid)) return
+    data.value = blob
+    app.scheduleTrim()
+    if (file.kind !== 'document') source.value = URL.createObjectURL(blob)
+  } catch (error) {
+    failed.value = true
+    if (!auto) app.notice(problem(error).message)
+  } finally { busy.value = false }
+}
+
+async function save() {
+  await load()
+  if (!data.value) return
+  try { if (await saveFile(data.value, props.file.name)) app.notice('Файл сохранён') }
+  catch { app.notice('Не удалось записать файл. Проверьте выбранную папку.') }
+}
+
+async function open() {
+  if (kind.value === 'document') { await save(); return }
+  await load()
+  if (source.value && (kind.value === 'image' || props.compact) && viewer.value) {
+    viewer.value.showModal()
+    viewing.value = true
+  }
+}
+
+onMounted(() => {
+  if (!holder.value || props.compact) return
+  observer = new IntersectionObserver(entries => {
+    if (!entries.some(e => e.isIntersecting)) return
+    observer?.disconnect()
+    void load(true)
+  }, { rootMargin: '220px' })
+  observer.observe(holder.value)
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  closed = true
+  if (source.value) URL.revokeObjectURL(source.value)
+  if (preview.value) URL.revokeObjectURL(preview.value)
+})
+</script>
+
+<template>
+  <div ref="holder" class="file" :class="{ picture: inline && kind === 'image', compact }">
+    <template v-if="inline">
+      <button v-if="kind === 'image'" class="image" :aria-label="'Посмотреть ' + file.name" @click="open">
+        <img :src="source" :alt="file.name" @error="source = ''" /><span><ZoomIn/></span>
+      </button>
+      <video v-else-if="kind === 'video'" controls playsinline :src="source"/>
+      <audio v-else controls :src="source"/>
+      <button class="save icon" aria-label="Сохранить вложение" title="Сохранить вложение" @click="save"><Download /></button>
+    </template>
+    <template v-else>
+      <button class="info" :disabled="busy" @click="open">
+        <img v-if="preview" class="file-icon thumb" :src="preview" alt="Миниатюра"/>
+        <span v-else class="file-icon"><LoaderCircle v-if="busy" class="spinner"/><Image v-else-if="kind === 'image'"/><Play v-else-if="kind === 'video'"/><Music v-else-if="kind === 'audio'"/><FileText v-else/></span>
+        <span class="grow"><b class="clip">{{ file.name }}</b><span class="help">{{ failed ? 'Не загружено · Повторить' : busy ? 'Загрузка…' : file.size ? sizeLabel(file.size) : 'Открыть файл' }}</span></span>
+      </button>
+      <button class="icon" aria-label="Сохранить вложение" title="Сохранить вложение" :disabled="busy" @click="save"><Download/></button>
+    </template>
+    <dialog ref="viewer" :aria-label="file.name" @click.self="viewer?.close()" @close="viewing = false">
+      <div class="tools flex">
+        <b class="grow clip">{{ file.name }}</b>
+        <button class="icon" aria-label="Сохранить" @click="save"><Download/></button>
+        <button class="icon" aria-label="Закрыть" @click="viewer?.close()"><X/></button>
+      </div>
+      <img v-if="kind === 'image' && source" :src="source" :alt="file.name"/>
+      <video v-else-if="kind === 'video' && source && compact" :src="source" controls playsinline/>
+      <audio v-else-if="kind === 'audio' && source && compact" :src="source" controls/>
+    </dialog>
+  </div>
+</template>
+
+<style scoped>
+.file { display: flex; position: relative; align-items: center; gap: 5px; width: min(100%, 360px); padding: 8px; margin: 8px 0 2px; border-radius: 11px; background: var(--fill); }
+.file.compact { margin: 5px 0; }
+.file.picture { width: fit-content; max-width: min(100%, 400px); padding: 0; overflow: hidden; }
+.info { gap: 10px; justify-content: flex-start; text-align: left; min-width: 0; flex: 1; }
+.info b { font-size: 13px; font-weight: 580; }
+.thumb { object-fit: cover; flex-shrink: 0; }
+.file-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 9px; color: var(--accent-text); background: var(--accent-bg); }
+.image { position: relative; overflow: hidden; display: block; cursor: zoom-in; min-width: 0; }
+.image img { display: block; max-width: 100%; max-height: 265px; object-fit: contain; }
+.image span, .picture .save { position: absolute; right: 9px; border-radius: 8px; width: 30px; height: 30px; background: #10162999; color: white; display: grid; place-items: center; opacity: 0; }
+.image span { bottom: 9px; }
+.picture .save { top: 9px; }
+.picture:hover span,.picture:hover button,.picture:focus-within span,.picture:focus-within button { opacity: 1; }
+.picture .save:hover { background: #101629; color: white; }
+video,audio { max-width: calc(100% - 39px); min-width: 0; max-height: 310px; border-radius: 8px; }
+dialog { background: transparent; padding: 0; border: 0; width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; }
+dialog[open] { display: grid; place-items: center; }
+dialog::backdrop { background: #0c101be6; }
+dialog img,dialog video { max-width: 95vw; max-height: 82dvh; }
+.tools { position: absolute; left: 0; top: var(--safe-top); right: 0; padding: 12px 20px; color: white; }
+.tools .icon { color: white; background: #ffffff19; }
+@media (hover: none) { .picture .save { opacity: 1; } }
+</style>

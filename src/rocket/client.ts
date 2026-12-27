@@ -1,0 +1,294 @@
+import type { Auth, Client, Collection, Directory, Message, Outgoing, Page, Presence, Room, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
+import { array, decodeMe, decodeMessage, decodeMessages, decodeRooms, decodeServer, decodeUser, object, preference, required, rows, string, type Json } from './decode'
+import { ClientError } from './errors'
+import { encryptFile, fileInfo, fileMessage } from './encryption/files'
+import { Keychain } from './encryption/session'
+import { connectStream } from './realtime'
+import { Transport } from './transport'
+
+export const pageSize = 50
+const publicKeys = [
+  'Site_Name', 'Accounts_ShowFormLogin', 'LDAP_Enable', 'Threads_enabled', 'Message_MaxAllowedSize',
+  'FileUpload_MaxFileSize', 'Accounts_Default_User_Preferences_alsoSendThreadToChannel',
+  'E2E_Enable', 'E2E_Enabled_Default_PrivateRooms', 'E2E_Force_Encryption_For_Private_Rooms', 'E2E_Enable_Encrypt_Files',
+]
+const apiGroup = (room: Room) => ({ c: 'channels', p: 'groups', d: 'dm' })[room.type]
+const iso = (value: number) => new Date(value).toISOString()
+const segment = encodeURIComponent
+const more = (data: Json, length: number, offset = 0) =>
+  typeof data.total === 'number' ? length > 0 && data.total > offset + length : length >= pageSize
+
+export async function inspectServer(url: string) {
+  const api = new Transport(url)
+  const info = await api.get('info')
+  required(info.version)
+  const settings = await api.get('settings.public', { _id: publicKeys.join(',') })
+  return decodeServer(api.server, info, rows(settings.settings))
+}
+
+export async function requestEmailCode(server: Server, username: string) {
+  if (!server.loginForm || !username.trim()) throw new ClientError('login')
+  await new Transport(server.url).post('users.2fa.sendEmailCode', { emailOrUsername: username.trim() })
+}
+
+export async function login(server: Server, username: string, password: string, code?: string) {
+  if (!server.loginForm) throw new ClientError('unsupported', 'На этом сервере запрещён вход по паролю.')
+  const response = await new Transport(server.url).post('login', {
+    user: username.trim(), password, ...(code ? { code: code.trim() } : {}),
+  })
+  const data = object(response.data)
+  const auth = { userId: required(data.userId), token: required(data.authToken) }
+  const client = new RocketClient(server, auth)
+  const me = data.me ? await client.profile(object(data.me)) : await client.me()
+  if (me.user.id !== auth.userId) throw new ClientError('invalid')
+  client.user = me.user
+  return { client, auth, ...me }
+}
+
+export class RocketClient implements Client {
+  private readonly api: Transport
+  readonly encryption: Keychain
+  user?: User
+  constructor(private readonly server: Server, private readonly auth: Auth, user?: User) {
+    this.api = new Transport(server.url, auth)
+    this.encryption = new Keychain(this.api, auth.userId)
+    this.user = user
+  }
+
+  async me() { return this.profile(await this.api.get('me')) }
+
+  serverTime() { return this.api.serverTime() }
+
+  settings() { return inspectServer(this.server.url) }
+
+  async pushInfo() {
+    const data = await this.api.get('push.info')
+    return { enabled: data.pushGatewayEnabled === true, standard: data.defaultPushGateway === true }
+  }
+
+  async presence(ids: string[]) {
+    if (!ids.length) return []
+    return rows((await this.api.get('users.presence', { ids: ids.join(',') })).users).map(decodeUser)
+  }
+
+  async profile(data: Json) {
+    const me = decodeMe(data, this.server)
+    if (me.user.id !== this.auth.userId) throw new ClientError('expired')
+    this.user = me.user
+    try {
+      const prefs = await this.api.get('users.getPreferences')
+      me.preference = preference(object(prefs.preferences).alsoSendThreadToChannel, me.preference)
+    } catch (error) {
+      if (error instanceof ClientError && error.reason === 'expired') throw error
+    }
+    return me
+  }
+
+  async rooms() {
+    const user = this.user ?? (await this.me()).user
+    const [rooms, subs] = await Promise.all([this.api.get('rooms.get'), this.api.get('subscriptions.get')])
+    const source = rows(rooms.update ?? rooms.rooms)
+    const subscriptions = rows(subs.update ?? subs.subscriptions)
+    const decoded = decodeRooms(source, subscriptions, user)
+    await this.encryption.reconcile(decoded, source, subscriptions)
+    return decoded
+  }
+
+  private messages(data: unknown, rid?: string) {
+    return Promise.all(decodeMessages(data, this.auth.userId, rid).map(message => this.encryption.read(message)))
+  }
+
+  async history(room: Room, before?: number): Promise<Page> {
+    const data = await this.api.get(apiGroup(room) + '.history', {
+      roomId: room.id, count: pageSize, latest: before ? iso(before) : undefined,
+      inclusive: false, showThreadMessages: false,
+    })
+    const messages = await this.messages(data.messages, room.id)
+    return { messages, more: more(data, messages.length) }
+  }
+
+  async changes(rid: string, since: number) {
+    const data = await this.api.get('chat.syncMessages', { roomId: rid, lastUpdate: iso(since) })
+    const result = object(data.result)
+    return {
+      updated: await this.messages(result.updated, rid),
+      deleted: rows(result.deleted).map(item => required(item._id)),
+    }
+  }
+
+  private message(data: Json, rid?: string, id?: string): Promise<Message> {
+    const message = decodeMessage(data.message, this.auth.userId)
+    if (rid && message.rid !== rid || id && message.id !== id) throw new ClientError('invalid')
+    return this.encryption.read(message)
+  }
+
+  async get(id: string) {
+    return this.message(await this.api.get('chat.getMessage', { msgId: id }), undefined, id)
+  }
+
+  async send(item: Outgoing) {
+    const secure = this.encryption.secure(item.rid, !!item.secure)
+    const thread = item.thread ? { tmid: item.thread, tshow: !!item.mirror } : {}
+    if (item.file) {
+      const fileId = required(item.file.uploadedId)
+      const route = `rooms.mediaConfirm/${segment(item.rid)}/${segment(fileId)}`
+      const fields: Json = { msg: item.text, ...thread }
+      if (secure) {
+        const { info, body } = fileMessage(item)
+        const [fileContent, content] = await Promise.all([this.encryption.seal(item.rid, info), this.encryption.seal(item.rid, body)])
+        Object.assign(fields, { t: 'e2e', msg: '', fileContent, content })
+      }
+      return this.message(await this.api.post(route, fields), item.rid)
+    }
+    const fields = secure ? { t: 'e2e', e2e: 'pending', content: await this.encryption.seal(item.rid, { msg: item.text }) }
+      : { msg: item.text }
+    const message = { _id: item.id, rid: item.rid, ...thread, ...fields }
+    return this.message(await this.api.post('chat.sendMessage', { message }), item.rid, item.id)
+  }
+
+  async upload(item: Outgoing, data: Blob, progress: (percent: number) => void, signal: AbortSignal) {
+    if (!item.file) throw new ClientError('invalid')
+    let name = required(item.file.name)
+    let content: string | undefined
+    if (this.encryption.secure(item.rid, !!item.secure)) {
+      if (!this.server.encryption?.files) throw new ClientError('denied', 'Сервер отключил шифрование файлов. Вложение не отправлено.')
+      const sealed = await encryptFile(data, name)
+      item.file.encryption = sealed.metadata
+      item.file.type ||= 'application/octet-stream'
+      content = JSON.stringify(await this.encryption.seal(item.rid, fileInfo(name, item.file.type, sealed.metadata)))
+      data = sealed.file
+      name = sealed.name
+    }
+    const res = await this.api.upload(item.rid, data, name, progress, signal, content)
+    const file = object(res.file)
+    const id = required(file._id)
+    item.file.url = string(file.url) || `/file-upload/${segment(id)}/${segment(name)}`
+    return id
+  }
+
+  asset(path: string, limit: number) { return this.api.asset(path, limit) }
+
+  async edit(rid: string, id: string, text: string, encrypted?: boolean) {
+    const fields = this.encryption.secure(rid, encrypted) ? { content: await this.encryption.seal(rid, { msg: text }) } : { text }
+    return this.message(await this.api.post('chat.update', { roomId: rid, msgId: id, ...fields }), rid, id)
+  }
+
+  async remove(rid: string, id: string) {
+    await this.api.post('chat.delete', { roomId: rid, msgId: id })
+  }
+
+  async react(id: string, code: string, add: boolean) {
+    await this.api.post('chat.react', { messageId: id, emoji: code, shouldReact: add })
+  }
+
+  async flag(id: string, kind: 'star' | 'pin' | 'follow', set: boolean) {
+    if (kind === 'follow') {
+      await this.api.post(set ? 'chat.followMessage' : 'chat.unfollowMessage', { mid: id })
+      return
+    }
+    const endpoint = kind === 'star' ? (set ? 'starMessage' : 'unStarMessage') : (set ? 'pinMessage' : 'unPinMessage')
+    await this.api.post('chat.' + endpoint, { messageId: id })
+  }
+
+  async read(rid: string, value: boolean) {
+    await this.api.post(value ? 'subscriptions.read' : 'subscriptions.unread', { roomId: rid })
+  }
+
+  async readThread(id: string) { await this.api.post('chat.readThread', { tmid: id }) }
+  async favorite(rid: string, value: boolean) { await this.api.post('rooms.favorite', { roomId: rid, favorite: value }) }
+
+  async mute(rid: string, value: boolean) {
+    await this.api.post('rooms.saveNotification', { roomId: rid, notifications: { disableNotifications: value ? '1' : '0' } })
+  }
+
+  async thread(id: string, offset: number) {
+    const data = await this.api.get('chat.getThreadMessages', { tmid: id, count: pageSize, offset, sort: JSON.stringify({ ts: -1 }) })
+    const messages = await this.messages(data.messages)
+    return { messages, more: more(data, messages.length, offset) }
+  }
+
+  async list(rid: string, kind: Exclude<Collection, 'members' | 'files'>, filter: ThreadFilter, query: string, offset: number) {
+    const common = { roomId: rid, count: pageSize, offset }
+    const data = kind === 'threads' ? await this.api.get('chat.getThreadsList', {
+      rid, type: filter === 'all' ? undefined : filter, count: pageSize, offset,
+    }) : kind === 'search' ? await this.api.get('chat.search', { ...common, searchText: query })
+      : await this.api.get(kind === 'pinned' ? 'chat.getPinnedMessages' : 'chat.getStarredMessages', common)
+    const messages = await this.messages(data.threads ?? data.messages, rid)
+    return { messages: kind === 'search' ? messages.filter(m => !m.encrypted) : messages, more: more(data, messages.length, offset) }
+  }
+
+  async members(room: Room, offset: number) {
+    const data = await this.api.get(apiGroup(room) + '.members', { roomId: room.id, offset, count: pageSize })
+    return rows(data.members).map(decodeUser)
+  }
+
+  async files(room: Room, offset: number) {
+    const data = await this.api.get(apiGroup(room) + '.files', { roomId: room.id, offset, count: pageSize })
+    const entries = rows(data.files)
+    const decoded = await Promise.all(entries.map(row => this.encryption.readFile(room.id, row)))
+    return { files: decoded.filter(file => !!file), count: entries.length, more: more(data, entries.length, offset) }
+  }
+
+  async find(query: string): Promise<Directory> {
+    const term = query.trim().replace(/^[@#]/, '')
+    let users: unknown, rooms: unknown
+    try {
+      const result = await this.api.get('spotlight', { query: term, type: JSON.stringify({ users: true, rooms: true }) })
+      users = result.users
+      rooms = result.rooms
+    } catch (error) {
+      if (!(error instanceof ClientError && error.reason === 'unsupported')) throw error
+      const search = (type: string) => this.api.get('directory', { text: term, type, workspace: 'local', count: 25 })
+      const results = await Promise.all([search('users'), search('channels')])
+      users = results[0].result
+      rooms = results[1].result
+    }
+    return {
+      users: array(users).filter(user => object(user)._id).map(decodeUser),
+      rooms: array(rooms).map(object).filter(row => row._id && row.name && row.t !== 'd').map(row => ({
+        id: required(row._id), name: required(row.name), title: string(row.fname) || required(row.name), topic: string(row.topic),
+      })),
+    }
+  }
+
+  async direct(username: string) {
+    const room = object((await this.api.post('dm.create', { username })).room)
+    return required(room._id || room.rid)
+  }
+
+  async join(rid: string) { await this.api.post('channels.join', { roomId: rid }) }
+
+  async leave(room: Room) {
+    await this.api.post(room.type === 'd' ? 'dm.close' : apiGroup(room) + '.leave', { roomId: room.id })
+  }
+
+  async create(name: string, privateRoom: boolean, usernames: string[], encrypted?: boolean) {
+    const policy = this.server.encryption
+    const fields = privateRoom && policy?.enabled ? { extraData: {
+      broadcast: false, encrypted: policy.forcePrivate || (encrypted ?? policy.defaultPrivate),
+    } } : {}
+    const data = await this.api.post(privateRoom ? 'groups.create' : 'channels.create', { name, members: usernames, ...fields })
+    return required(object(data.group ?? data.channel)._id)
+  }
+
+  async invite(room: Room, userId: string) {
+    if (room.type === 'd') throw new ClientError('unsupported')
+    await this.api.post(apiGroup(room) + '.invite', { roomId: room.id, userId })
+  }
+
+  async setStatus(status: Presence, text: string) { await this.api.post('users.setStatus', { status, message: text }) }
+
+  async setPreference(value: ThreadPreference) {
+    await this.api.post('users.setPreferences', { data: { alsoSendThreadToChannel: value } })
+  }
+
+  stream(emit: Parameters<Client['stream']>[0]) {
+    return connectStream(this.server.url, this.auth, this.user?.username ?? '', event => {
+      if (event.kind === 'message' && event.message.encrypted) {
+        void this.encryption.read(event.message).then(message => emit({ kind: 'message', message }))
+      } else emit(event)
+    })
+  }
+
+  async logout() { await this.api.post('logout') }
+}

@@ -1,0 +1,51 @@
+{
+  "name": "rocketchat-client",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Independent API client for Rocket.Chat workspaces",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "vue-tsc -p tsconfig.json --noEmit",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "tauri": "tauri",
+    "desktop": "tauri dev",
+    "build:desktop": "tauri build --no-bundle",
+    "build:windows": "tauri build --bundles nsis",
+    "build:linux": "tauri build --bundles deb",
+    "android:init": "tauri android init --ci --skip-targets-install && tauri icon public/mark.svg",
+    "android": "tauri android dev",
+    "build:android": "tauri android build --ci --apk --target aarch64 armv7 x86_64",
+    "build:android:debug": "tauri android build --ci --apk --debug --target aarch64 armv7 x86_64"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "@lucide/vue": "^1.0.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
+    "@tauri-apps/plugin-notification": "^2.8.1",
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tauri-apps/plugin-websocket": "^2.5.1",
+    "idb": "^8.0.4",
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "fake-indexeddb": "^6.2.4",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.5",
+    "ws": "^8.23.4"
+  }
+}

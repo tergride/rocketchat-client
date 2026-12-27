@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="418" viewBox="0 0 1000 418" fill="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#8cbdfb"/><stop offset="1" stop-color="#ffd9bc"/></linearGradient>
+    <linearGradient id="sea" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#6b90e9"/><stop offset="1" stop-color="#3043b7"/></linearGradient>
+    <clipPath id="window"><rect width="1000" height="418" rx="0"/></clipPath>
+  </defs>
+  <g clip-path="url(#window)">
+    <path fill="url(#sky)" d="M0 0h1000v418H0z"/>
+    <circle cx="687" cy="142" r="77" fill="#fff3cd"/>
+    <path d="M-20 174 233 55l137 63 48-15 104 65 93 23 98-5 111-65 47-3L1000 40v201H0Z" fill="#888ed6"/>
+    <path d="m470 201 201-20 84-34 47-38 66 8 111-83 42-5v194H530Z" fill="#6c73c6"/>
+    <path d="m596 211 104-18 17-11 38 1 77-31 114-70 84-7v173H638Z" fill="#4850aa"/>
+    <path d="M-19 64 36 50l124 74 68 8 121 51 130 14 64 29H0Z" fill="#555dc1"/>
+    <path fill="url(#sea)" d="M0 206h1000v212H0z"/>
+    <path d="M597 210h171l-61 7 110 4-128 8-54-4h52l-109-3 84-5Z" fill="#ffe1c1"/>
+    <path d="M716 239h-88l50 6-84 5 97 2 47-7-68-2ZM671 263l-49 5h79l-42 6h64l18-5-53-1 35-5ZM696 289l-54 4 45 4h60l-33-4 6-3Z" fill="#f3c8c0"/>
+    <path d="m0 103 107 31 98 62 98 17 42 21-41 22L0 271Z" fill="#343ca5"/>
+    <path d="M1000 127 881 193l-86 11-27 17 172 29 60 17Z" fill="#293995"/>
+    <path d="m20 320 365-69 111-14 41 13-171 39-66 37 190 44 175 60H0Z" fill="#182979"/>
+    <path d="m1000 223-64 4-112 47 97 9-76 21-111 39-178 55-95 34h539Z" fill="#172776"/>
+    <path d="M345 268 250 301l149 7 6 7-111 13-71 46-113 44H0v-72l89-18 106-39Z" fill="#ef7354"/>
+    <path d="M0 308 194 277l224-26-86 21-138 43L0 347Z" fill="#ffae72"/>
+    <path d="M1000 272 885 315l-11 20-203 50 177-12 97-38 55-4Z" fill="#ff9567"/>
+    <path d="m0 338 114-16-19 12 68 10-42 22 161-22-126 74H0ZM1000 315l-94 45-108 11-176 47h378Z" fill="#101c59"/>
+    <g fill="#152668">
+      <path id="p" d="M56 295h30l-11-48h7l-9-33h6l-7-30-8 30h5l-8 33h6z"/>
+      <use href="#p" x="19" y="12"/><use href="#p" x="74" y="1"/><use href="#p" x="119" y="-19"/>
+      <use href="#p" x="896" y="-2"/><use href="#p" x="918" y="-20"/><use href="#p" x="867" y="14"/>
+      <path d="m462 94 18 2 16-8-15 12zm46-11 14 2 13-7-12 10zm-9 33 12 2 13-6-12 9z"/>
+    </g>
+    <path d="m572 295 30 1-5 6h-20z" fill="#fff6d8"/><path d="M587 257v35h-17zm3 8v27h14z" fill="#ffba6f"/>
+  </g>
+</svg>

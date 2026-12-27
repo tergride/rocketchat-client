@@ -1,0 +1,263 @@
+import type { Encryption, Message, Room } from '../../domain/model'
+import { digest } from '../../storage/secure'
+import { array, availableFiles, decodeFile, object, required, rows, string, type Json } from '../decode'
+import type { Transport } from '../transport'
+import {
+  createIdentity, createSession, decryptContent, encryptContent, encryptionError, protectPrivateKey,
+  unlockIdentity, unwrapSession, wrapSession, type IdentityKeys, type SessionKey,
+} from './codec'
+
+interface KeyRecord {
+  encrypted: boolean
+  kid: string
+  accepted: string
+  suggested: string
+  previous: Json[]
+}
+
+interface RoomKeys {
+  current: SessionKey
+  all: Map<string, SessionKey>
+  dates: Map<string, string>
+}
+
+const needKey = () => encryptionError('Сначала откройте ключи сквозного шифрования этой комнаты.')
+const modeChanged = () => encryptionError('Режим шифрования комнаты изменился. Проверьте сообщение перед отправкой.')
+
+// These maps live for one signed-in account. Never attach them to a room, a cache record or a Vue view.
+export class Keychain implements Encryption {
+  private identity?: IdentityKeys
+  private records = new Map<string, KeyRecord>()
+  private keys = new Map<string, RoomKeys>()
+  private pending = new Map<string, { kid: string; wrapped: string }>()
+  private generation = 0
+
+  constructor(private readonly api: Pick<Transport, 'get' | 'post'>, private readonly uid: string) {}
+
+  private async pair() {
+    const { public_key, private_key } = await this.api.get('e2e.fetchMyKeys')
+    if (!public_key && !private_key) return
+    if (!public_key || !private_key) throw encryptionError('На сервере неполная пара ключей. Создание новой пары остановлено.')
+    return { publicKey: required(public_key), stored: required(private_key) }
+  }
+
+  async state() {
+    if (this.identity) return 'ready' as const
+    return (await this.pair()) ? 'locked' as const : 'setup' as const
+  }
+
+  private async open(password: string) {
+    const pair = await this.pair()
+    if (!pair) throw encryptionError('Сначала настройте сквозное шифрование для аккаунта.')
+    return unlockIdentity(this.uid, password, pair.publicKey, pair.stored)
+  }
+
+  async unlock(password: string) {
+    const generation = this.generation
+    const keys = await this.open(password)
+    if (generation === this.generation) this.identity = keys
+  }
+
+  private async store(identity: IdentityKeys, password: string, force: boolean, generation: number) {
+    const protectedKey = await protectPrivateKey(this.uid, password, identity.privateKey)
+    if (generation !== this.generation) throw needKey()
+    await this.api.post('e2e.setUserPublicAndPrivateKeys', {
+      public_key: identity.publicKey, private_key: protectedKey, force,
+    })
+    if (generation === this.generation) this.identity = identity
+  }
+
+  async create(password: string) {
+    const generation = this.generation
+    if (await this.pair()) throw encryptionError('Ключи уже настроены. Введите существующий пароль шифрования.')
+    await this.store(await createIdentity(), password, false, generation)
+  }
+
+  async change(oldPassword: string, password: string) {
+    const generation = this.generation
+    await this.store(await this.open(oldPassword), password, true, generation)
+  }
+
+  async reset(method: string, code: string) {
+    if (!['totp', 'email', 'password'].includes(method) || !code) throw encryptionError('Выберите способ подтверждения и введите код или пароль.')
+    await this.api.post('users.resetE2EKey', {}, { method, code: method === 'password' ? await digest(code) : code.trim() })
+    this.lock()
+  }
+
+  lock() {
+    this.generation++
+    this.identity = undefined
+    this.pending.clear()
+    this.keys.clear()
+  }
+
+  async reconcile(rooms: Room[], source: Json[], subscriptions: Json[]) {
+    const info = new Map(source.map(row => [row._id, row]))
+    const subs = new Map(subscriptions.map(row => [row.rid, row]))
+    const next = new Map<string, KeyRecord>()
+    for (const room of rooms) {
+      const sub = subs.get(room.id)
+      if (!room.encrypted && !sub?.E2EKey && !sub?.E2ESuggestedKey) continue
+      const record = {
+        encrypted: room.encrypted,
+        kid: string(info.get(room.id)?.e2eKeyId) || string(sub?.e2eKeyId),
+        accepted: string(sub?.E2EKey), suggested: string(sub?.E2ESuggestedKey),
+        previous: [...array(sub?.oldRoomKeys), ...array(sub?.suggestedOldRoomKeys)].map(object),
+      }
+      next.set(room.id, record)
+      const old = this.records.get(room.id)
+      if (old && (old.kid !== record.kid || old.accepted && old.accepted !== record.accepted)) this.keys.delete(room.id)
+      if (record.accepted || record.kid && record.kid !== this.pending.get(room.id)?.kid) this.pending.delete(room.id)
+    }
+    for (const rid of this.records.keys()) if (!next.has(rid)) {
+      this.keys.delete(rid)
+      this.pending.delete(rid)
+    }
+    this.records = next
+    for (const room of rooms) {
+      if (!next.has(room.id)) continue
+      room.keyState = this.identity ? 'waiting' : 'locked'
+      if (!this.identity) continue
+      const record = next.get(room.id)!
+      if (!this.keys.has(room.id) && (record.accepted || record.suggested)) {
+        // An unavailable or stale key must not block unencrypted rooms in this workspace.
+        await this.importRoom(room.id, record, this.identity).catch(() => undefined)
+      }
+      if (this.keys.has(room.id)) room.keyState = 'ready'
+    }
+  }
+
+  private async importRoom(rid: string, record: KeyRecord, identity: IdentityKeys) {
+    let current: SessionKey | undefined
+    if (record.accepted) {
+      current = await unwrapSession(record.accepted, identity.privateKey, record.kid).catch(() => undefined)
+    }
+    if (!current && record.suggested) {
+      current = await unwrapSession(record.suggested, identity.privateKey, record.kid)
+      if (this.identity !== identity || this.records.get(rid) !== record) return false
+      await this.api.post('e2e.acceptSuggestedGroupKey', { rid })
+      record.accepted = record.suggested
+      record.suggested = ''
+    }
+    if (!current) return false
+    const all = new Map([[current.kid, current]])
+    const dates = new Map<string, string>()
+    for (const row of record.previous) {
+      const kid = string(row.e2eKeyId)
+      if (!kid || all.has(kid)) continue
+      const key = await unwrapSession(string(row.E2EKey), identity.privateKey, kid).catch(() => undefined)
+      if (key) {
+        all.set(kid, key)
+        dates.set(kid, string(row.ts))
+      }
+    }
+    if (this.identity !== identity || this.records.get(rid) !== record) return false
+    this.keys.set(rid, { current, all, dates })
+    return true
+  }
+
+  async prepare(rid: string, initialize: boolean) {
+    const identity = this.identity
+    const record = this.records.get(rid)
+    if (!identity || !record?.encrypted) throw needKey()
+    if (this.keys.has(rid)) return true
+    if (record.accepted || record.suggested) {
+      if (await this.importRoom(rid, record, identity)) return true
+    }
+    let pending = this.pending.get(rid)
+    if (!pending && !record.kid && !record.accepted && !record.suggested && initialize) {
+      const session = await createSession()
+      const wrapped = await wrapSession(session, identity.publicKey)
+      if (identity !== this.identity || this.records.get(rid) !== record) throw needKey()
+      // The server atomically reserves the key ID. Another device may win this race.
+      pending = { kid: session.kid, wrapped }
+      this.pending.set(rid, pending)
+    }
+    if (pending && !record.kid && !record.accepted && !record.suggested && initialize) {
+      // A lost response can mean the server already reserved this ID. Keep the same wrapped key.
+      await this.api.post('e2e.setRoomKeyID', { rid, keyID: pending.kid })
+      if (identity !== this.identity || this.pending.get(rid) !== pending) throw needKey()
+      record.kid = pending.kid
+    }
+    if (pending && pending.kid === record.kid && identity === this.identity) {
+      // Keep the wrapped key until the subscription confirms it, including on an interrupted POST.
+      await this.api.post('e2e.updateGroupKey', { uid: this.uid, rid, key: pending.wrapped })
+      record.accepted = pending.wrapped
+      return this.importRoom(rid, record, identity)
+    }
+    await this.api.post('e2e.requestSubscriptionKeys')
+    return false
+  }
+
+  async share(rid: string) {
+    const keys = this.keys.get(rid)
+    if (!keys) throw needKey()
+    const result = await this.api.get('e2e.getUsersOfRoomWithoutKey', { rid })
+    const suggestions = []
+    for (const user of rows(result.users)) {
+      const publicKey = string(object(user.e2e).public_key)
+      const id = string(user._id)
+      if (!id || id === this.uid || !publicKey) continue
+      const key = await wrapSession(keys.current, publicKey)
+      const oldKeys = []
+      for (const [kid, ts] of keys.dates) {
+        if (ts) oldKeys.push({ e2eKeyId: kid, ts, E2EKey: await wrapSession(keys.all.get(kid)!, publicKey) })
+      }
+      suggestions.push({ _id: id, key, oldKeys })
+    }
+    if (keys !== this.keys.get(rid)) throw needKey()
+    if (suggestions.length) {
+      await this.api.post('e2e.provideUsersSuggestedGroupKeys', { usersSuggestedGroupKeys: { [rid]: suggestions } })
+    }
+    return suggestions.length
+  }
+
+  secure(rid: string, expected?: boolean) {
+    const required = this.records.get(rid)?.encrypted === true
+    if (expected !== undefined && expected !== required) throw modeChanged()
+    if (required && !this.keys.has(rid)) throw needKey()
+    return required
+  }
+
+  async setEnabled(room: Room, value: boolean) {
+    if (room.type === 'c' || room.federated || room.archived) throw modeChanged()
+    if (!this.identity) throw needKey()
+    if (room.encrypted === value) return
+    const response = await this.api.post('rooms.saveRoomSettings', { rid: room.id, encrypted: value })
+    if (response.rid !== room.id || response.success !== true) throw modeChanged()
+  }
+
+  async readFile(rid: string, file: Json) {
+    if (file.rid && file.rid !== rid) return
+    const source = decodeFile(file)
+    if (!source || !file.content) return source
+    const keys = this.keys.get(rid)
+    if (!keys) return
+    try {
+      const info = await decryptContent(keys.all, file.content)
+      if (this.keys.get(rid) !== keys || !info.encryption || !info.hashes) return
+      return decodeFile({
+        _id: source.id, size: source.size, url: source.url, name: required(info.name), type: required(info.type),
+      }, { encryption: info.encryption, hashes: info.hashes })
+    } catch { return }
+  }
+
+  async seal(rid: string, data: Json) {
+    const keys = this.keys.get(rid)
+    if (!keys) throw needKey()
+    const content = await encryptContent(keys.current, data)
+    if (this.keys.get(rid) !== keys) throw needKey()
+    return content
+  }
+
+  async read(message: Message): Promise<Message> {
+    const keys = this.keys.get(message.rid)
+    if (!keys || !message.encrypted) return message
+    try {
+      const content = await decryptContent(keys.all, message.ciphertext)
+      if (this.keys.get(message.rid) !== keys) return message
+      return { ...message, unlocked: true, text: string(content.msg) || string(content.text),
+        attachments: availableFiles(content, message.removedFiles) }
+    } catch { return message }
+  }
+}

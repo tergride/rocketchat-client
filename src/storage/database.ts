@@ -1,0 +1,289 @@
+import { openDB, type DBSchema } from 'idb'
+import { decode64, encode64 } from '../domain/base64'
+import type { Draft, MediaKind, Message, Outgoing, Room } from '../domain/model'
+import type { Preferences } from '../domain/settings'
+import { ClientError } from '../rocket/errors'
+import { checkSpace, eviction, summarize, type EntryKind, type Metadata } from './limits'
+import { digest, seal, unseal, type Sealed } from './secure'
+
+interface Schema extends DBSchema {
+  registry: { key: string; value: string }
+  meta: { key: string; value: Metadata; indexes: { account: string; group: string; kind: EntryKind } }
+  body: { key: string; value: Sealed | Blob }
+  previewKeys: { key: string; value: CryptoKey }
+}
+
+function open(name: string) {
+  return openDB<Schema>(name, 2, {
+    upgrade(db, previous) {
+      db.createObjectStore('registry')
+      if (previous > 0) return
+      const records = db.createObjectStore('meta', { keyPath: 'id' })
+      records.createIndex('group', 'group')
+      records.createIndex('account', 'account')
+      records.createIndex('kind', 'kind')
+      db.createObjectStore('body')
+      db.createObjectStore('previewKeys')
+    },
+  })
+}
+
+type Database = Awaited<ReturnType<typeof open>>
+type Write = { meta: Metadata; body: Sealed | Blob }
+type Filter = 'history' | 'media' | MediaKind | 'account'
+export interface RoomSync { rid: string; since: number; viewed: number; more: boolean; oldest?: number }
+export interface SavedDraft { key: string; draft: Draft }
+const address = (account: string, type: EntryKind, key: string) => JSON.stringify([account, type, key])
+const blocked = () => new ClientError('storage', 'Не удалось сохранить данные. Проверьте свободное место и доступ к хранилищу.')
+
+async function space(): Promise<number | undefined> {
+  const capacity = await globalThis.navigator?.storage?.estimate?.().catch(() => undefined)
+  if (capacity?.quota !== undefined && capacity.usage !== undefined) return capacity.quota - capacity.usage
+}
+
+export class DeviceStorage {
+  private connection?: Promise<Database>
+  private pending: Promise<unknown> = Promise.resolve()
+
+  constructor(private readonly name = 'rcclient-v1') {}
+
+  private db() {
+    this.connection ??= open(this.name)
+    return this.connection
+  }
+
+  // Schedule encryption and the transaction together, so a slow save cannot undo a later cancellation.
+  serial<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.pending.then(work, work).catch(error => {
+      if (error instanceof ClientError) throw error
+      throw blocked()
+    })
+    this.pending = next.catch(() => undefined)
+    return next
+  }
+
+  async close() {
+    await this.pending
+    const db = await this.connection
+    db?.close()
+    this.connection = undefined
+  }
+
+  async registry() {
+    return (await this.db()).get('registry', 'accounts')
+  }
+
+  saveRegistry(value: string) {
+    return this.serial(async () => {
+      const tx = (await this.db()).transaction('registry', 'readwrite', { durability: 'strict' })
+      await Promise.all([tx.store.put(value, 'accounts'), tx.done])
+    })
+  }
+
+  async previewKey(account: string) {
+    const db = await this.db()
+    const old = await db.get('previewKeys', account)
+    if (old) return old
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+    await db.put('previewKeys', key, account)
+    return key
+  }
+
+  async entries(account?: string) {
+    const db = await this.db()
+    return account ? db.getAllFromIndex('meta', 'account', account) : db.getAll('meta')
+  }
+
+  async usage() { return summarize(await this.entries()) }
+
+  async group(key: string) { return (await this.db()).getAllFromIndex('meta', 'group', key) }
+  async get(id: string) { return (await this.db()).get('body', id) }
+
+  async commit(put: Write[], remove: string[] = [], outboxLimit?: number) {
+    if (!put.length && !remove.length) return
+    const db = await this.db()
+    const copies = put.filter(write => write.meta.kind === 'copy')
+    const free = copies.length ? await space() : undefined
+    const tx = db.transaction(['meta', 'body'], 'readwrite')
+    const meta = tx.objectStore('meta')
+    const body = tx.objectStore('body')
+    try {
+      if (copies.length) {
+        const used = (await meta.index('kind').getAll('copy')).reduce((n, item) => n + item.bytes, 0)
+        checkSpace(copies.reduce((sum, item) => sum + item.meta.bytes, 0), used, outboxLimit ?? 0, free)
+      }
+      const ops = remove.flatMap(id => [meta.delete(id), body.delete(id)])
+      await Promise.all([...ops, ...put.flatMap(write => [meta.put(write.meta), body.put(write.body, write.meta.id)]), tx.done])
+    } catch (error) {
+      try { tx.abort() } catch { /* An IDB error may already have rolled back both stores. */ }
+      await tx.done.catch(() => undefined)
+      throw error
+    }
+  }
+
+  async touch(id: string) {
+    const db = await this.db()
+    const tx = db.transaction('meta', 'readwrite')
+    const row = await tx.store.get(id)
+    if (row) await tx.store.put({ ...row, viewed: Date.now() })
+    await tx.done
+  }
+
+  async touchRoom(account: string, rid: string, viewed: number) {
+    const db = await this.db()
+    const tx = db.transaction('meta', 'readwrite')
+    const rows = await tx.store.index('group').getAll(address(account, 'message', rid))
+    await Promise.all([...rows.map(row => tx.store.put({ ...row, viewed })), tx.done])
+  }
+
+  trim(limits: Preferences, now = Date.now()) {
+    return this.serial(async () => {
+      const expired = eviction(await this.entries(), limits, now)
+      await this.commit([], expired)
+      return expired.length
+    })
+  }
+
+  clear(filter: Filter, account?: string) {
+    return this.serial(async () => {
+      const entries = await this.entries(account)
+      const removed = entries.filter(row => {
+        if (filter === 'account') return !!account
+        if (filter === 'history') return row.kind === 'message' || row.kind === 'sync'
+        return row.kind === 'media' && (filter === 'media' || row.media === filter)
+      })
+      await this.commit([], removed.map(item => item.id))
+      if (account && filter === 'account') await (await this.db()).delete('previewKeys', account)
+    })
+  }
+}
+
+export class AccountStorage {
+  constructor(private readonly db: DeviceStorage, readonly account: string, private readonly key: CryptoKey) {}
+
+  // The pending intent can outlive the process. Bind its destination to this account and OS notice.
+  async noticeTicket(notice: number, rid: string, id: string) {
+    const sealed = await seal(this.key, JSON.stringify(['notice', this.account, notice]), { rid, id })
+    return [this.account, encode64(sealed.iv), encode64(sealed.data)].join('.')
+  }
+
+  async noticeDestination(notice: number, ticket: string) {
+    if (ticket.length > 4096 || !Number.isSafeInteger(notice) || notice < 2) return
+    const parts = ticket.split('.')
+    const [account, iv, data] = parts
+    if (parts.length !== 3 || account !== this.account || !iv || !data) return
+    try {
+      const target = await unseal<{ rid?: unknown; id?: unknown }>(
+        this.key, JSON.stringify(['notice', this.account, notice]), { iv: decode64(iv), data: decode64(data).buffer },
+      )
+      if (typeof target?.rid === 'string' && target.rid && typeof target.id === 'string' && target.id) {
+        return { key: account, rid: target.rid, id: target.id }
+      }
+    } catch { return }
+  }
+
+  private id(kind: EntryKind, key: string) { return address(this.account, kind, key) }
+
+  private async write(kind: EntryKind, key: string, value: unknown, props: Partial<Metadata> = {}): Promise<Write> {
+    const id = this.id(kind, key)
+    const body = value instanceof Blob ? value : await seal(this.key, id, value)
+    const bytes = body instanceof Blob ? body.size : body.iv.byteLength + body.data.byteLength
+    return {
+      meta: {
+        id, account: this.account, group: this.id(kind, props.rid ?? ''), bytes, kind,
+        time: Date.now(), viewed: Date.now(), ...props,
+      },
+      body,
+    }
+  }
+
+  private async read<T>(id: string) {
+    const data = await this.db.get(id)
+    if (!data || data instanceof Blob) return
+    return unseal<T>(this.key, id, data)
+  }
+
+  private async all<T>(kind: EntryKind, rid = '') {
+    const rows = await this.db.group(this.id(kind, rid))
+    const result: T[] = []
+    for (let i = 0; i < rows.length; i += 100) {
+      const items = await Promise.all(rows.slice(i, i + 100).map(row => this.read<T>(row.id)))
+      for (const item of items) if (item !== undefined) result.push(item)
+    }
+    return result
+  }
+
+  rooms() { return this.read<Room[]>(this.id('rooms', 'list')) }
+  drafts() { return this.all<SavedDraft>('draft') }
+  posts() { return this.all<Outgoing>('post') }
+  syncData() { return this.all<RoomSync>('sync') }
+  messages(rid: string) { return this.all<Message>('message', rid) }
+
+  saveRooms(rooms: Room[]) {
+    const summary = rooms.map(room => ({ ...room, lastText: '', keyState: undefined }))
+    return this.db.serial(async () => this.db.commit([await this.write('rooms', 'list', summary)]))
+  }
+
+  saveDraft(key: string, draft?: Draft) {
+    return this.db.serial(async () => draft
+      ? this.db.commit([await this.write('draft', key, { key, draft })])
+      : this.db.commit([], [this.id('draft', key)]))
+  }
+
+  saveChanges(sync: RoomSync, changed: Message[], deleted: string[] = [], viewed = false) {
+    const { rid } = sync
+    const state = { ...sync }
+    return this.db.serial(async () => {
+      const rows = await Promise.all(changed.filter(m => m.rid === rid && !m.encrypted)
+        .map(m => this.write('message', JSON.stringify([rid, m.id]), m, { rid, time: m.time, viewed: state.viewed })))
+      const removals = deleted.map(id => this.id('message', JSON.stringify([rid, id])))
+      await this.db.commit([...rows, await this.write('sync', rid, state)], removals)
+      if (viewed) await this.db.touchRoom(this.account, rid, state.viewed)
+    })
+  }
+
+  forgetRoom(rid: string) {
+    return this.db.serial(async () => {
+      const ids = (await this.db.entries(this.account)).filter(meta => meta.rid === rid && (meta.kind === 'message' || meta.kind === 'media'))
+      await this.db.commit([], [this.id('sync', rid), ...ids.map(row => row.id)])
+    })
+  }
+
+  enqueue(posts: { item: Outgoing; data?: Blob }[], limitMB: number, draft?: string) {
+    return this.db.serial(async () => {
+      const writes: Write[] = []
+      for (const { item, data } of posts) {
+        writes.push(await this.write('post', item.id, item))
+        if (data) writes.push(await this.write('copy', item.id, data, { rid: item.rid }))
+      }
+      await this.db.commit(writes, draft ? [this.id('draft', draft)] : [], limitMB)
+    })
+  }
+
+  savePost(post: Outgoing) { return this.enqueue([{ item: { ...post, file: post.file && { ...post.file } } }], 0) }
+
+  removePost(id: string) {
+    return this.db.serial(() => this.db.commit([], [this.id('post', id), this.id('copy', id)]))
+  }
+
+  async copy(id: string) {
+    const body = await this.db.get(this.id('copy', id))
+    return body instanceof Blob ? body : undefined
+  }
+
+  async media(rid: string, path: string, viewed: boolean) {
+    const id = this.id('media', await digest(JSON.stringify([rid, path])))
+    const value = await this.db.get(id)
+    if (value instanceof Blob) {
+      if (viewed) await this.db.touch(id)
+      return value
+    }
+  }
+
+  saveMedia(rid: string, path: string, media: MediaKind, data: Blob) {
+    return this.db.serial(async () => {
+      const key = await digest(JSON.stringify([rid, path]))
+      await this.db.commit([await this.write('media', key, data, { rid, media })])
+    })
+  }
+}

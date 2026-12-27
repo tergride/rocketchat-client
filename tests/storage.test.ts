@@ -1,0 +1,102 @@
+import 'fake-indexeddb/auto'
+import { afterEach, describe, expect, it } from 'vitest'
+import { draftKey } from '../src/domain/history'
+import { defaults, MB } from '../src/domain/settings'
+import { AccountStorage, DeviceStorage } from '../src/storage/database'
+import { accountKey, Credentials, seal, unseal } from '../src/storage/secure'
+import { message, post, room } from './fixtures'
+
+const devices: DeviceStorage[] = []
+async function setup() {
+  const name = crypto.randomUUID()
+  const db = new DeviceStorage(name)
+  devices.push(db)
+  const a = await accountKey('https://chat.example/org/', 'alice')
+  const b = await accountKey('https://chat.example/org', 'bob')
+  const key = await new Credentials(a).encryptionKey(true)
+  const alice = new AccountStorage(db, a, key)
+  const bob = new AccountStorage(db, b, await new Credentials(b).encryptionKey(true))
+  return { db, alice, bob, key, name }
+}
+afterEach(async () => { await Promise.all(devices.splice(0).map(db => db.close())) })
+
+describe('account records', () => {
+  it('only restores an Android notification in the original account with the matching notice id', async () => {
+    const { db, alice, bob, key } = await setup()
+    const ticket = await alice.noticeTicket(73, 'private-room', 'reply-id')
+    expect(ticket).not.toMatch(/private-room|reply-id/)
+    const restored = new AccountStorage(db, alice.account, key)
+    await expect(restored.noticeDestination(73, ticket)).resolves.toEqual({ key: alice.account, rid: 'private-room', id: 'reply-id' })
+    await expect(restored.noticeDestination(74, ticket)).resolves.toBeUndefined()
+    await expect(bob.noticeDestination(73, ticket.replace(alice.account, bob.account))).resolves.toBeUndefined()
+    await expect(restored.noticeDestination(73, ticket.slice(0, -8))).resolves.toBeUndefined()
+    await expect(restored.noticeDestination(73, ticket + '.extra')).resolves.toBeUndefined()
+  })
+
+  it('never persists decrypted messages or temporary key state with the room list', async () => {
+    const { alice } = await setup()
+    const sync = { rid: 'general', viewed: Date.now(), since: 500, more: false }
+    await alice.saveChanges(sync, [message('secure', { encrypted: true, unlocked: true })])
+    expect(await alice.messages('general')).toEqual([])
+    await alice.saveRooms([room('general', { encrypted: true, keyState: 'ready' })])
+    expect((await alice.rooms())?.[0]?.keyState).toBeUndefined()
+  })
+
+  it('does not trust another account, record ID or damaged ciphertext', async () => {
+    const { key } = await setup()
+    const value = { text: 'Синтетическое содержимое' }
+    const item = await seal(key, 'a', value)
+    expect(await unseal(key, 'a', item)).toEqual(value)
+    await expect(unseal(key, 'b', item)).rejects.toMatchObject({ reason: 'storage' })
+    new Uint8Array(item.data)[0] = (new Uint8Array(item.data)[0] ?? 0) ^ 1
+    await expect(unseal(key, 'a', item)).rejects.toMatchObject({ reason: 'storage' })
+    expect(await accountKey('example.org', '1')).not.toBe(await accountKey('example.org/prefix', '1'))
+  })
+
+  it('keeps unsent copies and drafts through a cache purge and restart', async () => {
+    const { db, alice, bob, key, name } = await setup()
+    const sync = { rid: 'general', viewed: Date.now(), since: 500, more: false }
+    await alice.saveChanges(sync, [message()])
+    await bob.saveChanges(sync, [message()])
+    await alice.saveDraft(draftKey('general', 'thread'), { text: 'черновик' })
+    const content = new Blob(['вложение'])
+    await alice.enqueue([{ item: post(), data: content }], 1)
+    await alice.saveMedia('general', '/file-upload/image/a', 'image', content)
+    await db.clear('history', alice.account)
+    await db.clear('image')
+    expect(await bob.messages('general')).toHaveLength(1)
+    expect(await alice.messages('general')).toHaveLength(0)
+    await db.close()
+    const restarted = new DeviceStorage(name)
+    devices.push(restarted)
+    const account = new AccountStorage(restarted, alice.account, key)
+    expect((await account.posts())[0]?.text).toBe(post().text)
+    expect((await account.drafts())[0]?.draft.text).toBe('черновик')
+    expect(await (await account.copy('p1'))?.text()).toBe('вложение')
+    expect(await account.media('general', '/file-upload/image/a', false)).toBeUndefined()
+    await account.removePost('p1')
+    expect(await account.copy('p1')).toBeUndefined()
+  })
+
+  it('checks total copy limits across accounts and rolls back an entire batch', async () => {
+    const { db, alice, bob } = await setup()
+    const blob = new Blob([new Uint8Array(MB / 2)])
+    await alice.enqueue([{ item: post(), data: blob }], 1)
+    await bob.saveDraft('x', { text: 'Оставить' })
+    await expect(bob.enqueue([{ item: post('1'), data: blob }, { item: post('2'), data: blob }], 1, 'x')).rejects.toMatchObject({ reason: 'storage' })
+    expect(await bob.posts()).toEqual([])
+    expect(await bob.drafts()).toHaveLength(1)
+    expect((await db.usage()).find(u => u.account === alice.account)?.outbox).toBe(blob.size)
+  })
+
+  it('ages history by user view, preserving the original timestamp through background edits', async () => {
+    const { db, alice, bob } = await setup()
+    const old = { rid: 'general', viewed: 100, since: 1, more: true }
+    await alice.saveChanges(old, [message()])
+    await alice.saveChanges(old, [message('hello', { text: 'Изменено позже', updated: Date.now() })])
+    await bob.saveChanges({ ...old, viewed: Date.now() }, [message()])
+    await db.trim({ ...defaults(), historyDays: 1 })
+    expect(await alice.messages('general')).toHaveLength(0)
+    expect(await bob.messages('general')).toHaveLength(1)
+  })
+})

@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Local client window only, dialogs grant access to user-selected files.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-unminimize",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "notification:default",
+    "dialog:allow-save",
+    "fs:allow-write-file",
+    "opener:allow-default-urls",
+    "opener:allow-open-url",
+    "websocket:default"
+  ]
+}

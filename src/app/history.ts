@@ -1,0 +1,241 @@
+import { shallowReactive } from 'vue'
+import { inTimeline, preview, reconcile, syncOrder } from '../domain/history'
+import type { Changes, Client, Message, Room } from '../domain/model'
+import type { AccountStorage, RoomSync } from '../storage/database'
+import { ClientError, problem } from '../rocket/errors'
+
+interface FeedOptions {
+  disk?: AccountStorage
+  client: Pick<Client, 'changes' | 'history' | 'serverTime'>
+  current(): string
+  rooms(): Room[]
+  received(message: Message): void
+  updated(): void
+  error(error: ClientError, background: boolean): void
+  revoked(rid: string): void
+  online(): boolean
+}
+
+export class Feeds {
+  readonly messages = shallowReactive(new Map<string, Message[]>())
+  readonly sync = shallowReactive(new Map<string, RoomSync>())
+  readonly loading = shallowReactive(new Set<string>())
+  readonly stale = shallowReactive(new Set<string>())
+  private tombstones = new Map<string, Set<string>>()
+  private tasks = new Map<string, Promise<void>>()
+  private generation = new Map<string, number>()
+  private timer?: ReturnType<typeof setTimeout>
+  private readonly backlog = new Set<string>()
+  private processing = false
+  private stopped = false
+  private cycle = 0
+
+  constructor(private readonly io: FeedOptions) {}
+
+  private allowed(rid: string, generation: number) {
+    return !this.stopped && generation === (this.generation.get(rid) ?? 0)
+      && this.io.rooms().some(room => room.id === rid && (!room.encrypted || room.keyState === 'ready'))
+  }
+
+  async restore() {
+    const infos = await this.io.disk?.syncData() ?? []
+    if (this.stopped) return
+    for (const info of infos) this.sync.set(info.rid, info)
+  }
+
+  private cursor(rid: string): RoomSync {
+    return this.sync.get(rid) ?? { rid, since: 0, viewed: 0, more: true }
+  }
+
+  get(rid: string) { return this.messages.get(rid) ?? [] }
+
+  async load(rid: string, view = false) {
+    const epoch = this.generation.get(rid) ?? 0
+    if (!this.allowed(rid, epoch)) return
+    if (!this.messages.has(rid)) {
+      const values = this.io.rooms().find(room => room.id === rid)?.encrypted ? [] : await this.io.disk?.messages(rid) ?? []
+      if (!this.allowed(rid, epoch)) return
+      const deleted = [...this.tombstones.get(rid) ?? []]
+      const feed = reconcile(values, { updated: this.get(rid), deleted }, rid)
+      this.messages.set(rid, feed)
+      this.preview(rid, false)
+    }
+    if (view) {
+      this.sync.set(rid, { ...this.cursor(rid), viewed: Date.now() })
+      await this.persist(rid, [], [], true)
+    }
+  }
+
+  private async persist(rid: string, changed: Message[], deleted: string[], viewed = false) {
+    if (!this.io.disk || this.stopped || this.io.rooms().find(room => room.id === rid)?.encrypted) return
+    try {
+      await this.io.disk.saveChanges(this.cursor(rid), changed, deleted, viewed)
+      this.io.updated()
+    } catch (error) {
+      this.io.error(problem(error), false)
+      throw error
+    }
+  }
+
+  private preview(rid: string, force: boolean) {
+    const room = this.io.rooms().find(r => r.id === rid)
+    if (!room) return
+    const latest = this.get(rid).findLast(inTimeline)
+    if (force || latest && latest.time >= room.lastTime) {
+      room.lastText = room.encrypted ? 'Зашифрованное сообщение' : latest ? preview(latest) : ''
+      if (latest) room.lastTime = latest.time
+    }
+  }
+
+  async apply(rid: string, changes: Changes, next?: RoomSync) {
+    if (!this.allowed(rid, this.generation.get(rid) ?? 0)) return
+    const blocked = this.tombstones.get(rid) ?? new Set<string>()
+    for (const id of changes.deleted) blocked.add(id)
+    this.tombstones.set(rid, blocked)
+    const previous = this.get(rid)
+    const old = new Map(previous.map(m => [m.id, m]))
+    const updated = changes.updated.filter(m => !blocked.has(m.id) && m.rid === rid && (!old.has(m.id) || old.get(m.id)!.updated <= m.updated))
+    const result = reconcile(previous, { updated, deleted: changes.deleted }, rid)
+    const last = previous.findLast(inTimeline)
+    this.messages.set(rid, result)
+    this.preview(rid, !!last && blocked.has(last.id))
+    for (const message of updated) this.io.received(message)
+    const before = this.cursor(rid)
+    if (next) this.sync.set(rid, { ...next, viewed: Math.max(next.viewed, before.viewed) })
+    try {
+      const changed = result.filter(m => old.get(m.id) !== m)
+      await this.persist(rid, changed, changes.deleted)
+    } catch (error) {
+      if (this.sync.get(rid)?.since === next?.since) this.sync.set(rid, before)
+      throw error
+    }
+  }
+
+  refresh(rid: string) {
+    this.backlog.delete(rid)
+    const previous = this.tasks.get(rid)
+    if (previous) return previous
+    const task = this.update(rid).finally(() => {
+      if (task === this.tasks.get(rid)) {
+        this.tasks.delete(rid)
+        this.loading.delete(rid)
+      }
+    })
+    this.tasks.set(rid, task)
+    return task
+  }
+
+  private async update(rid: string) {
+    const epoch = this.generation.get(rid) ?? 0
+    const room = this.io.rooms().find(r => r.id === rid)
+    if (!room || !this.allowed(rid, epoch) || !this.io.online()) return
+    this.loading.add(rid)
+    try {
+      await this.load(rid)
+      if (!this.allowed(rid, epoch)) return
+      const cursor = this.cursor(rid)
+      // Include in-flight edits. Device clocks may be far ahead of the server.
+      const since = Math.max(1, (this.io.client.serverTime?.() ?? Date.now()) - 5000)
+      let changes: Changes = { updated: [], deleted: [] }
+      let more = cursor.more
+      let oldest = cursor.oldest
+      const cached = this.get(rid)
+      if (!cached.length && rid !== this.io.current() && this.io.disk) {
+        this.sync.delete(rid)
+        return
+      }
+      if (cursor.since && cached.length) {
+        changes = await this.io.client.changes(rid, Math.min(cursor.since, since))
+      }
+      if (!cursor.since || !cached.length || !oldest || !cached.some(message => message.time === oldest)) {
+        const page = await this.io.client.history(room)
+        changes.updated = [...page.messages, ...changes.updated]
+        more = page.more
+        oldest = oldestTime(page.messages)
+      }
+      if (!this.allowed(rid, epoch)) return
+      await this.apply(rid, changes, { rid, since, viewed: cursor.viewed || Date.now(), more, oldest })
+      this.stale.delete(rid)
+    } catch (error) {
+      if (!this.allowed(rid, epoch)) return
+      const failure = problem(error)
+      if (failure.reason === 'denied' || failure.reason === 'missing') { this.io.revoked(rid); return }
+      this.stale.add(rid)
+      if (failure.reason === 'unsupported') {
+        try {
+          const page = await this.io.client.history(room)
+          if (this.allowed(rid, epoch)) await this.apply(rid, { updated: page.messages, deleted: [] },
+            { ...this.cursor(rid), oldest: oldestTime(page.messages), more: page.more })
+        } catch (fallback) { this.io.error(problem(fallback), rid !== this.io.current()) }
+      } else this.io.error(failure, rid !== this.io.current())
+    }
+  }
+
+  async older(room: Room) {
+    const rid = room.id
+    if (this.loading.has(rid) || !this.io.online()) return
+    const epoch = this.generation.get(rid) ?? 0
+    // A search hit or an edit may be much older than the contiguous history window.
+    const before = this.cursor(rid).oldest
+    this.loading.add(rid)
+    try {
+      const page = await this.io.client.history(room, before)
+      if (!this.allowed(rid, epoch)) return
+      const oldest = oldestTime(page.messages) ?? before
+      const more = page.more && oldest !== undefined && (!before || oldest < before)
+      await this.apply(rid, { updated: page.messages, deleted: [] }, { ...this.cursor(rid), oldest, more })
+    } finally { this.loading.delete(rid) }
+  }
+
+  background() {
+    if (this.stopped || !this.io.online()) return
+    const current = this.io.current()
+    const views = Object.fromEntries([...this.sync].filter(([, info]) => info.since).map(([id, value]) => [id, value.viewed]))
+    for (const room of syncOrder(this.io.rooms(), current, views)) {
+      if (room.id !== current && (!room.encrypted || room.keyState === 'ready')) this.backlog.add(room.id)
+    }
+    // Polling can be more frequent than a pass through all rooms. Don't restart at the first room.
+    const foreground = current ? this.refresh(current) : Promise.resolve()
+    if (this.processing) return
+    this.processing = true
+    const cycle = this.cycle
+    const next = async () => {
+      if (cycle !== this.cycle || this.stopped) return
+      const rid = this.backlog.values().next().value
+      if (!rid || !this.io.online()) { this.processing = false; return }
+      await this.refresh(rid)
+      if (this.stopped || cycle !== this.cycle) return
+      if (rid !== this.io.current() && this.io.disk && !this.stale.has(rid)) this.messages.delete(rid)
+      this.timer = setTimeout(next, 900)
+    }
+    void foreground.then(next)
+  }
+
+  reset(rid: string) {
+    this.backlog.delete(rid)
+    this.generation.set(rid, (this.generation.get(rid) ?? 0) + 1)
+    this.tasks.delete(rid)
+    this.loading.delete(rid)
+    this.messages.delete(rid)
+    this.sync.delete(rid)
+    this.stale.delete(rid)
+    this.tombstones.delete(rid)
+  }
+
+  clear() {
+    this.cycle++
+    clearTimeout(this.timer)
+    this.processing = false
+    this.backlog.clear()
+    for (const rid of new Set([...this.sync.keys(), ...this.messages.keys(), ...this.tasks.keys()])) this.reset(rid)
+  }
+
+  stop() {
+    this.stopped = true
+    this.clear()
+  }
+}
+
+function oldestTime(messages: Message[]) {
+  return messages.length ? Math.min(...messages.map(message => message.time)) : undefined
+}

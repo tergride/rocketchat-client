@@ -1,0 +1,160 @@
+<script setup lang="ts">
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { ArrowLeft, Bell, BellOff, LoaderCircle, Search, UserPlus, X } from '@lucide/vue'
+import { app } from '../app/store'
+import type { Panel, Workspace } from '../app/workspace'
+import { preview } from '../domain/history'
+import type { Attachment, ThreadFilter, User } from '../domain/model'
+import { problem } from '../rocket/errors'
+import { replies, shortTime } from './format'
+import Avatar from './Avatar.vue'
+import AttachmentView from './AttachmentView.vue'
+import Timeline from './Timeline.vue'
+
+const props = defineProps<{ ws: Workspace; panel: Panel }>()
+const { ws, panel } = props
+const titles = { search: 'Поиск в комнате', pinned: 'Закреплённые', starred: 'Сохранённые', threads: 'Треды', files: 'Файлы', members: 'Участники', thread: 'Тред' }
+const filters: Record<ThreadFilter, string> = { all: 'Все', following: 'Отслеживаемые', unread: 'Непрочитанные' }
+const current = ws.state.current
+const room = ws.room!
+const query = ref('')
+const search = ref<HTMLInputElement>()
+const filter = ref<ThreadFilter>('all')
+const ids = ref<string[]>([])
+const members = ref<User[]>([])
+const files = ref<Attachment[]>([])
+const busy = ref(false)
+const more = ref(false)
+const error = ref('')
+const items = computed(() => {
+  const values = new Map(ws.messages.map(m => [m.id, m]))
+  return ids.value.flatMap(id => values.get(id) ?? []).filter(m =>
+    panel === 'pinned' ? m.pinned : panel === 'starred' ? m.starred : true)
+})
+let generation = 0
+let offset = 0
+let timer: ReturnType<typeof setTimeout> | undefined
+
+async function load(reset = false) {
+  if (panel === 'thread') return
+  const stamp = ++generation
+  if (reset) {
+    ids.value = []
+    members.value = []
+    files.value = []
+    more.value = false
+    offset = 0
+  }
+  error.value = ''
+  if (panel === 'search' && !query.value.trim()) { busy.value = false; return }
+  busy.value = true
+  try {
+    if (panel === 'members') {
+      const result = await ws.client.members(room, offset)
+      if (stamp !== generation) return
+      members.value.push(...result)
+      for (const person of result) ws.state.profiles.set(person.username, person)
+      offset += result.length
+      more.value = result.length >= 50
+    } else if (panel === 'files') {
+      const result = ws.online ? await ws.client.files(room, offset) :
+        { files: ws.messages.flatMap(m => m.attachments), count: 0, more: false }
+      if (stamp !== generation) return
+      files.value.push(...result.files)
+      offset += result.count
+      more.value = result.more
+    } else {
+      const result = await ws.list(panel, filter.value, query.value.trim(), offset)
+      if (stamp !== generation) return
+      ids.value = [...new Set([...ids.value, ...result.messages.map(m => m.id)])]
+      offset += result.messages.length
+      more.value = result.more
+    }
+  } catch (e) {
+    if (stamp === generation) {
+      error.value = problem(e).message
+      ws.error(e, true)
+    }
+  } finally { if (stamp === generation) busy.value = false }
+}
+async function dm(person: User) {
+  if (person.id === ws.user.id || !ws.online) return
+  await ws.run(async () => { await ws.navigate(await ws.client.direct(person.username)) })
+}
+watch(query, () => {
+  generation++
+  clearTimeout(timer)
+  timer = setTimeout(() => { void load(true) }, 330)
+})
+watch(filter, () => { void load(true) })
+onMounted(() => { search.value?.focus(); void load(true) })
+onBeforeUnmount(() => { generation++; clearTimeout(timer) })
+</script>
+
+<template>
+  <aside class="panel" :aria-label="titles[panel]">
+    <header>
+      <button v-if="app.ui.compact" class="icon" :aria-label="ws.state.previousPanel ? 'Назад к списку' : 'Назад в комнату'" @click="ws.backPanel()"><ArrowLeft class="lg"/></button>
+      <h3 class="grow">{{ titles[panel] }}</h3>
+      <button v-if="panel === 'thread' && ws.root" class="icon" :title="ws.root.following ? 'Не следить за тредом' : 'Следить за тредом'"
+        :aria-label="ws.root.following ? 'Не следить за тредом' : 'Следить за тредом'" :disabled="!ws.online" @click="ws.run(() => ws.flag(ws.root!, 'follow'))">
+        <BellOff v-if="ws.root.following"/><Bell v-else/>
+      </button>
+      <button v-if="panel === 'members' && room.type !== 'd'" class="icon" title="Пригласить" aria-label="Пригласить" @click="app.dialog('invite')"><UserPlus/></button>
+      <button v-if="!app.ui.compact" class="icon" aria-label="Закрыть панель" @click="ws.closePanel()"><X/></button>
+    </header>
+    <Timeline v-if="panel === 'thread'" :key="ws.state.thread" :ws="ws" :thread="ws.state.thread"/>
+    <section v-else class="scroll">
+      <div v-if="panel === 'search'" class="control"><Search/><input ref="search" v-model="query" type="search" placeholder="Поиск сообщений" aria-label="Поиск сообщений" />
+        <button v-if="query" aria-label="Очистить поиск" @click="query = ''"><X class="sm"/></button>
+      </div>
+      <div v-if="panel === 'threads'" class="switches">
+        <button v-for="(label, key) of filters" :key="key" :aria-pressed="filter === key" @click="filter = key">{{ label }}</button>
+      </div>
+      <p v-if="!ws.online && panel !== 'members'" class="note">Только сообщения на этом устройстве</p>
+      <div v-if="error" class="note error">{{ error }} <button class="link" @click="load(true)">Повторить</button></div>
+      <p v-else-if="panel === 'search' && !query" class="prompt">Поиск только в «{{ room.title }}»</p>
+      <p v-else-if="!items.length && !files.length && !members.length && !busy" class="prompt">{{ query ? 'Совпадений нет' : 'Здесь пока пусто' }}</p>
+      <button v-for="person in members" :key="person.id" class="person" :disabled="person.id === ws.user.id" @click="dm(person)">
+        <Avatar :ws="ws" :name="person.name" :username="person.username" presence/>
+        <span class="grow"><b class="clip">{{ person.name }}</b><span class="help clip">@{{ person.username }}</span></span>
+      </button>
+      <AttachmentView v-for="file in files" :key="file.url + app.ui.cacheVersion" :ws="ws" :rid="current" :file="file" compact/>
+      <button v-for="message in items" :key="message.id" class="result" @click="panel === 'threads' ? ws.openThread(message) : ws.jump(message)">
+        <span class="flex">
+          <Avatar :ws="ws" :name="message.author.name" :username="message.author.username" :size="26"/>
+          <b class="clip grow">{{ message.author.name }}</b>
+          <time class="muted">{{ shortTime(message.time) }}</time>
+        </span>
+        <span class="excerpt">{{ preview(message) }}</span>
+        <span v-if="panel === 'threads'" class="thread-info">{{ replies(message.replies) }} {{ room.threadUnread.includes(message.id) ? ' · Новые ответы' : '' }}</span>
+      </button>
+      <div v-if="busy" class="prompt"><LoaderCircle class="spinner"/></div>
+      <button v-else-if="more" class="btn small next" @click="load()">Показать ещё</button>
+    </section>
+  </aside>
+</template>
+
+<style scoped>
+.panel { background: var(--canvas); border-left: 1px solid var(--line); display: flex; flex-direction: column; width: clamp(350px,30vw,460px); min-width: 0; height: 100%; }
+header { display: flex; align-items: center; padding: 0 15px 0 21px; height: var(--header); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+section { padding: 15px; }
+.person,.result { width: 100%; text-align: left; padding: 10px 8px; justify-content: flex-start; }
+.person:hover,.result:hover { background: var(--hover); }
+.result { display: flex; flex-direction: column; gap: 7px; align-items: stretch; margin: 8px 0; font-size: 13px; }
+.result time { font-size: 11px; }
+.thread-info { color: var(--accent-text); font-size: 12px; }
+.excerpt { color: var(--text); overflow-wrap: anywhere; line-height: 1.5; }
+.prompt { text-align: center; font-size: 13px; color: var(--secondary); padding: 28px 4px; overflow-wrap: anywhere; }
+.note,.next { margin-top: 15px; }
+.switches { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--fill); }
+.switches button { flex: 1; padding: 8px 6px; color: var(--secondary); font-size: 12px; }
+.switches button[aria-pressed=true] { background: var(--canvas); color: var(--accent-text); font-weight: 565; box-shadow: 0 1px 3px #11173412; }
+@media (max-width: 1120px) {
+  .panel { position: absolute; inset: 0 0 0 auto; z-index: 4; width: min(440px,100%); box-shadow: var(--shadow); }
+}
+@media (max-width: 760px) {
+  .panel { width: 100%; border: 0; box-shadow: none; padding-top: var(--safe-top); }
+  header { gap: 8px; padding-left: 8px; }
+}
+</style>

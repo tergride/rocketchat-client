@@ -1,0 +1,259 @@
+import { canWrite, draftKey, newId } from './history'
+import type { Client, Message, Outgoing, Room } from './model'
+import { ClientError, problem } from '../rocket/errors'
+import type { AccountStorage } from '../storage/database'
+
+export interface Delivery {
+  client: Pick<Client, 'send' | 'get' | 'changes' | 'upload' | 'serverTime'>
+  disk?: Pick<AccountStorage, 'enqueue' | 'posts' | 'savePost' | 'copy' | 'removePost'>
+  queue: Outgoing[]
+  userId: string
+  ready(): boolean
+  limits?(): { maxFile: number; maxMessage: number }
+  room(id: string): Room | undefined
+  confirmed(message: Message, fromFeed: boolean): void
+  failed(error: ClientError): void
+  changed(): void
+}
+
+interface Compose {
+  rid: string
+  text: string
+  thread?: string
+  mirror?: boolean
+  files: File[]
+  maxFile: number
+  limitMB: number
+}
+
+const unknownResult = 'Результат неизвестен. Сверьте сообщение с сервером перед повтором.'
+const retryable = ['offline', 'server', 'rate']
+
+export class Outbox {
+  private active = new Map<string, AbortController>()
+  private copies = new Map<string, Blob>()
+  private retry = new Map<string, ReturnType<typeof setTimeout>>()
+  private stopped = false
+
+  constructor(private readonly io: Delivery) {}
+
+  async restore() {
+    const saved = await this.io.disk?.posts() ?? []
+    if (this.stopped) return
+    for (const post of saved.sort((a, b) => a.created - b.created)) {
+      if (post.status === 'sending') post.status = 'waiting'
+      post.progress = undefined
+      this.io.queue.push(post)
+    }
+  }
+
+  async enqueue(input: Compose) {
+    const text = input.text.trim()
+    if (!text && !input.files.length) return
+    const room = this.requireWritable(input.rid)
+    const last = this.io.queue.at(-1)?.created ?? 0
+    const baseTime = Math.max(last + 1, Date.now())
+    const entries = (input.files.length ? input.files : [undefined]).map((file, index) => {
+      if (file && (!file.size || input.maxFile > 0 && file.size > input.maxFile)) {
+        throw new ClientError('large', file.size ? 'Файл превышает лимит сервера.' : 'Нельзя отправить пустой файл.')
+      }
+      const item: Outgoing = {
+        rid: input.rid, id: newId(), created: baseTime + index, text: index === 0 ? text : '',
+        status: 'waiting', attempts: 0, thread: input.thread, mirror: input.mirror, secure: room.encrypted,
+        file: file && { name: file.name, size: file.size, type: file.type },
+      }
+      return { item, data: file }
+    })
+    if (!this.io.disk && !this.io.ready()) {
+      throw new ClientError('storage', 'Защищённое хранилище недоступно. Для отправки требуется сеть.')
+    }
+    await this.io.disk?.enqueue(entries, input.limitMB, draftKey(input.rid, input.thread))
+    if (this.stopped) return
+    for (const entry of entries) {
+      if (entry.data && !this.io.disk) this.copies.set(entry.item.id, entry.data)
+      this.io.queue.push(entry.item)
+    }
+    this.io.changed()
+    this.pump()
+  }
+
+  private requireWritable(rid: string, secure?: boolean) {
+    const room = this.io.room(rid)
+    if (!room) throw new ClientError('denied', 'Комната больше недоступна.')
+    const reason = canWrite(room)
+    if (reason) throw new ClientError('denied', reason)
+    if (secure !== undefined && secure !== room.encrypted) {
+      throw new ClientError('denied', 'Режим шифрования изменился. Отмените отправку и создайте сообщение заново.')
+    }
+    return room
+  }
+
+  private clearRetry(id: string) {
+    clearTimeout(this.retry.get(id))
+    this.retry.delete(id)
+  }
+
+  async edit(id: string, text: string) {
+    const item = this.io.queue.find(entry => entry.id === id)
+    if (!item || item.verify || item.status === 'sending' || !text.trim() && !item.file) return
+    const changed = { ...item, text: text.trim() }
+    await this.io.disk?.savePost(changed)
+    item.text = changed.text
+  }
+
+  async cancel(id: string) {
+    const item = this.io.queue.find(entry => entry.id === id)
+    if (!item) return
+    this.clearRetry(id)
+    this.active.get(id)?.abort()
+    await this.io.disk?.removePost(id)
+    this.forget(id)
+    this.pump()
+  }
+
+  private forget(id: string) {
+    this.copies.delete(id)
+    const index = this.io.queue.findIndex(entry => entry.id === id)
+    if (index >= 0) this.io.queue.splice(index, 1)
+    this.io.changed()
+  }
+
+  private async complete(id: string, message: Message, fromFeed: boolean) {
+    // REST and DDP can race. Retire the pending row in the same render as the server copy.
+    this.clearRetry(id)
+    this.forget(id)
+    this.io.confirmed(message, fromFeed)
+    try { await this.io.disk?.removePost(id) }
+    catch (error) { this.io.failed(problem(error)) }
+  }
+
+  async retryNow(id: string) {
+    const item = this.io.queue.find(entry => entry.id === id)
+    if (!item || item.status === 'sending') return
+    this.clearRetry(id)
+    item.status = 'waiting'
+    item.attempts = 0
+    item.reason = undefined
+    await this.io.disk?.savePost(item)
+    this.pump()
+  }
+
+  async acknowledge(message: Message) {
+    if (message.author.id !== this.io.userId) return
+    const match = this.io.queue.find(post => post.rid === message.rid && (
+      post.file ? post.file.uploadedId && message.attachments.some(a => a.id === post.file?.uploadedId) : post.id === message.id
+    ))
+    if (match) {
+      this.active.get(match.id)?.abort()
+      await this.complete(match.id, message, true)
+      this.pump()
+    }
+  }
+
+  pump() {
+    if (!this.io.ready() || this.stopped) return
+    const rooms = new Set<string>()
+    for (const item of this.io.queue) {
+      if (rooms.has(item.rid)) continue
+      rooms.add(item.rid)
+      if (this.active.size >= 3 || this.active.has(item.id) || this.retry.has(item.id) || item.status !== 'waiting') continue
+      const current = this.io.room(item.rid)
+      if (item.secure && current?.encrypted && current.keyState !== 'ready') continue
+      const controller = new AbortController()
+      this.active.set(item.id, controller)
+      void this.deliver(item, controller.signal).catch(error => {
+        item.status = item.verify ? 'uncertain' : 'failed'
+        item.reason = problem(error).message
+        this.io.failed(problem(error))
+      }).finally(() => {
+        this.active.delete(item.id)
+        this.pump()
+      })
+    }
+  }
+
+  private async verify(item: Outgoing) {
+    if (item.file) {
+      const current = this.io.client.serverTime?.() ?? Date.now()
+      const since = Math.min(item.submittedAt ?? item.created, current) - 300000
+      const changes = await this.io.client.changes(item.rid, Math.max(1, since))
+      const found = changes.updated.find(message => message.author.id === this.io.userId
+        && message.rid === item.rid && message.attachments.some(a => a.id === item.file?.uploadedId))
+      if (found) return found
+      throw new ClientError('invalid', unknownResult)
+    }
+    try {
+      const result = await this.io.client.get(item.id)
+      if (result.rid !== item.rid || result.author.id !== this.io.userId || result.id !== item.id) throw new ClientError('conflict')
+      return result
+    } catch (error) {
+      if (problem(error).reason !== 'missing') throw error
+      item.verify = false
+    }
+  }
+
+  private async deliver(item: Outgoing, signal: AbortSignal) {
+    item.status = 'sending'
+    item.reason = undefined
+    let submitted = false
+    try {
+      this.requireWritable(item.rid, item.secure)
+      let message = item.verify ? await this.verify(item) : undefined
+      signal.throwIfAborted()
+      if (!message) {
+        const limits = this.io.limits?.()
+        if (limits && (limits.maxFile > 0 && (item.file?.size ?? 0) > limits.maxFile ||
+          limits.maxMessage > 0 && item.text.length > limits.maxMessage)) {
+          throw new ClientError('large', 'Сообщение или вложение превышает текущий лимит сервера.')
+        }
+        if (item.file && !item.file.uploadedId) {
+          const data = await this.io.disk?.copy(item.id) ?? this.copies.get(item.id)
+          signal.throwIfAborted()
+          if (!data) throw new ClientError('storage', 'Копия вложения недоступна.')
+          item.progress = 0
+          item.file.uploadedId = await this.io.client.upload(item, data, percent => { item.progress = percent }, signal)
+          item.progress = 100
+          signal.throwIfAborted()
+        }
+        this.requireWritable(item.rid, item.secure)
+        if (!this.io.ready()) throw new ClientError('offline')
+        // Persist the uncertainty before the POST. A crash may happen after the server commits it.
+        item.submittedAt = this.io.client.serverTime?.() ?? Date.now()
+        item.verify = true
+        await this.io.disk?.savePost(item)
+        signal.throwIfAborted()
+        submitted = true
+        message = await this.io.client.send(item)
+      }
+      if (signal.aborted || this.stopped) return
+      await this.complete(item.id, message, false)
+    } catch (error) {
+      if (signal.aborted || this.stopped) return
+      const failure = problem(error)
+      if (submitted && ['denied', 'expired', 'rate', 'missing', 'large', 'unsupported'].includes(failure.reason)) item.verify = false
+      item.attempts++
+      item.reason = failure.message
+      item.progress = undefined
+      if (failure.reason === 'expired') {
+        item.status = 'waiting'
+      } else if (retryable.includes(failure.reason) && item.attempts < 5) {
+        item.status = 'waiting'
+        const wait = failure.retryMs ?? Math.min(30000, 1500 * 2 ** (item.attempts - 1))
+        this.retry.set(item.id, setTimeout(() => { this.retry.delete(item.id); this.pump() }, wait))
+      } else {
+        item.status = item.verify ? 'uncertain' : 'failed'
+        if (item.verify) item.reason = unknownResult
+      }
+      this.io.failed(failure)
+      await this.io.disk?.savePost(item)
+    }
+  }
+
+  stop() {
+    this.stopped = true
+    for (const controller of this.active.values()) controller.abort()
+    for (const timer of this.retry.values()) clearTimeout(timer)
+    this.retry.clear()
+    this.copies.clear()
+  }
+}
