@@ -30,6 +30,10 @@ export class Keychain implements Encryption {
   private records = new Map<string, KeyRecord>()
   private keys = new Map<string, RoomKeys>()
   private pending = new Map<string, { kid: string; wrapped: string }>()
+  private readonly requested = new Set<string>()
+  private distribution?: ReturnType<typeof setTimeout>
+  private nextBatch = 0
+  private askOnUnlock = false
   private generation = 0
 
   constructor(private readonly api: Pick<Transport, 'get' | 'post'>, private readonly uid: string) {}
@@ -55,7 +59,10 @@ export class Keychain implements Encryption {
   async unlock(password: string) {
     const generation = this.generation
     const keys = await this.open(password)
-    if (generation === this.generation) this.identity = keys
+    if (generation === this.generation) {
+      this.identity = keys
+      this.askOnUnlock = true
+    }
   }
 
   private async store(identity: IdentityKeys, password: string, force: boolean, generation: number) {
@@ -64,7 +71,10 @@ export class Keychain implements Encryption {
     await this.api.post('e2e.setUserPublicAndPrivateKeys', {
       public_key: identity.publicKey, private_key: protectedKey, force,
     })
-    if (generation === this.generation) this.identity = identity
+    if (generation === this.generation) {
+      this.identity = identity
+      this.askOnUnlock = !force
+    }
   }
 
   async create(password: string) {
@@ -87,8 +97,20 @@ export class Keychain implements Encryption {
   lock() {
     this.generation++
     this.identity = undefined
+    this.askOnUnlock = false
+    clearTimeout(this.distribution)
+    this.distribution = undefined
+    this.requested.clear()
+    this.nextBatch = 0
     this.pending.clear()
     this.keys.clear()
+  }
+
+  forget(rid: string) {
+    this.requested.delete(rid)
+    this.records.delete(rid)
+    this.keys.delete(rid)
+    this.pending.delete(rid)
   }
 
   async reconcile(rooms: Room[], source: Json[], subscriptions: Json[]) {
@@ -109,10 +131,7 @@ export class Keychain implements Encryption {
       if (old && (old.kid !== record.kid || old.accepted && old.accepted !== record.accepted)) this.keys.delete(room.id)
       if (record.accepted || record.kid && record.kid !== this.pending.get(room.id)?.kid) this.pending.delete(room.id)
     }
-    for (const rid of this.records.keys()) if (!next.has(rid)) {
-      this.keys.delete(rid)
-      this.pending.delete(rid)
-    }
+    for (const rid of this.records.keys()) if (!next.has(rid)) this.forget(rid)
     this.records = next
     for (const room of rooms) {
       if (!next.has(room.id)) continue
@@ -123,7 +142,18 @@ export class Keychain implements Encryption {
         // An unavailable or stale key must not block unencrypted rooms in this workspace.
         await this.importRoom(room.id, record, this.identity).catch(() => undefined)
       }
-      if (this.keys.has(room.id)) room.keyState = 'ready'
+      if (this.keys.has(room.id)) {
+        room.keyState = 'ready'
+        const waiting = array(info.get(room.id)?.usersWaitingForE2EKeys).map(object)
+        if (waiting.some(user => string(user.userId) && user.userId !== this.uid)) this.requestReceived(room.id, record.kid)
+      }
+    }
+    if (this.identity && this.askOnUnlock) {
+      this.askOnUnlock = false
+      if ([...next].some(([rid, record]) => record.encrypted && record.kid && !record.accepted && !this.keys.has(rid))) {
+        // The server also queues new public keys. A notification speeds up delivery to open rooms.
+        void this.api.post('e2e.requestSubscriptionKeys').catch(() => undefined)
+      }
     }
   }
 
@@ -189,23 +219,75 @@ export class Keychain implements Encryption {
     return false
   }
 
-  async share(rid: string) {
-    const keys = this.keys.get(rid)
-    if (!keys) throw needKey()
-    const result = await this.api.get('e2e.getUsersOfRoomWithoutKey', { rid })
+  requestReceived(rid: string, keyId: string) {
+    if (!keyId || this.keys.get(rid)?.current.kid !== keyId || !this.records.get(rid)?.encrypted) return
+    this.requested.add(rid)
+    this.scheduleDistribution()
+  }
+
+  private scheduleDistribution() {
+    if (!this.identity || !this.requested.size || this.distribution) return
+    this.distribution = setTimeout(() => {
+      const generation = this.generation
+      this.nextBatch = Date.now() + 10000
+      // Reconciliation retries pending requests. Manual sharing remains available if a server lacks the batch API.
+      void this.distribute().catch(() => undefined).finally(() => {
+        if (generation !== this.generation) return
+        this.distribution = undefined
+        this.scheduleDistribution()
+      })
+    }, Math.max(1000, this.nextBatch - Date.now()))
+  }
+
+  private async distribute() {
+    const batch = new Map<string, RoomKeys>()
+    for (const rid of this.requested) {
+      this.requested.delete(rid)
+      const keys = this.keys.get(rid)
+      if (keys && this.records.get(rid)?.encrypted) batch.set(rid, keys)
+      if (batch.size === 3) break
+    }
+    if (!batch.size) return
+    // Never use a recipient or a public key supplied by a stream event.
+    const response = await this.api.get('e2e.fetchUsersWaitingForGroupKey', { roomIds: [...batch.keys()] })
+    const waiting = object(response.usersWaitingForE2EKeys)
+    const entries = []
+    for (const [rid, keys] of batch) {
+      if (keys !== this.keys.get(rid)) continue
+      const suggestions = await this.wrapForUsers(keys, array(waiting[rid]).map(object))
+      if (suggestions.length) entries.push({ rid, keys, suggestions })
+    }
+    const valid = entries.filter(({ rid, keys }) => this.keys.get(rid) === keys && this.records.get(rid)?.encrypted)
+    if (!valid.length) return
+    const usersSuggestedGroupKeys = Object.fromEntries(valid.map(({ rid, suggestions }) => [rid, suggestions]))
+    await this.api.post('e2e.provideUsersSuggestedGroupKeys', { usersSuggestedGroupKeys })
+  }
+
+  private async wrapForUsers(keys: RoomKeys, users: Json[]) {
     const suggestions = []
-    for (const user of rows(result.users)) {
-      const publicKey = string(object(user.e2e).public_key)
+    for (const user of users) {
+      const publicKey = string(user.public_key)
       const id = string(user._id)
       if (!id || id === this.uid || !publicKey) continue
-      const key = await wrapSession(keys.current, publicKey)
+      const key = await wrapSession(keys.current, publicKey).catch(() => undefined)
+      if (!key) continue
       const oldKeys = []
       for (const [kid, ts] of keys.dates) {
         if (ts) oldKeys.push({ e2eKeyId: kid, ts, E2EKey: await wrapSession(keys.all.get(kid)!, publicKey) })
       }
       suggestions.push({ _id: id, key, oldKeys })
     }
-    if (keys !== this.keys.get(rid)) throw needKey()
+    return suggestions
+  }
+
+  async share(rid: string) {
+    const keys = this.keys.get(rid)
+    if (!keys || !this.records.get(rid)?.encrypted) throw needKey()
+    const result = await this.api.get('e2e.getUsersOfRoomWithoutKey', { rid })
+    const suggestions = await this.wrapForUsers(keys, rows(result.users).map(user => ({
+      _id: user._id, public_key: object(user.e2e).public_key,
+    })))
+    if (keys !== this.keys.get(rid) || !this.records.get(rid)?.encrypted) throw needKey()
     if (suggestions.length) {
       await this.api.post('e2e.provideUsersSuggestedGroupKeys', { usersSuggestedGroupKeys: { [rid]: suggestions } })
     }

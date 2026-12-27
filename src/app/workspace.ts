@@ -284,6 +284,15 @@ export class Workspace {
     }
   }
 
+  async resetKeys(method: string, code: string) {
+    if (!this.online || !this.client.encryption) throw new ClientError('offline')
+    await this.client.encryption.reset(method, code)
+    if (this.closed) return
+    // Rocket.Chat revokes login tokens on all devices when the account keys are reset.
+    this.io.expired()
+    this.io.notice('Ключи сброшены. Войдите снова и настройте новый пароль шифрования.')
+  }
+
   lockKeys() {
     this.client.encryption?.lock()
     for (const room of this.state.rooms) if (room.encrypted || room.keyState) {
@@ -299,6 +308,7 @@ export class Workspace {
   }
 
   private revoke(rid: string) {
+    this.client.encryption?.forget(rid)
     if (this.state.current === rid) {
       this.closePanel()
       this.state.current = ''
@@ -318,6 +328,9 @@ export class Workspace {
         if (this.online) this.state.connection = this.live ? 'live' : 'polling'
         if (this.live || event.state === 'denied') void this.reconnect()
         else this.schedule(6000)
+        break
+      case 'key-request':
+        if (this.online && this.findRoom(event.rid)?.encrypted) this.client.encryption?.requestReceived(event.rid, event.keyId)
         break
       case 'rooms':
         if (event.removed && event.rid) this.revoke(event.rid)

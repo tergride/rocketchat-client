@@ -43,6 +43,7 @@ export function decodeEvent(frame: Json, userId: string, room: string | undefine
     return { kind: 'message', message: decodeMessage(item, userId) }
   }
   if (frame.collection === 'stream-notify-room' && room && scope === room) {
+    if (type === 'e2e.keyRequest' && string(args[0])) return { kind: 'key-request', rid: room, keyId: string(args[0]) }
     if (type === 'deleteMessage' && string(item._id)) return { kind: 'delete', rid: room, id: string(item._id) }
     if (type === 'deleteMessageBulk') return { kind: 'rooms', rid: room, bulk: true }
     if (type === 'typing' || type === 'user-activity') {
@@ -130,7 +131,8 @@ export function connectStream(server: string, auth: Auth, username: string, emit
     roomSubs = []
     if (!room) return
     roomSubs.push(sub('room-messages', room), sub('notify-room', room + '/deleteMessage'),
-      sub('notify-room', room + '/deleteMessageBulk'), sub('notify-room', room + '/user-activity'))
+      sub('notify-room', room + '/deleteMessageBulk'), sub('notify-room', room + '/user-activity'),
+      sub('notify-room', room + '/e2e.keyRequest'))
   }
 
   function presenceDelta(added: string[], removed: string[]) {

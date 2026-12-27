@@ -15,10 +15,16 @@ function network(loseKeyResponse = false) {
   const wrapped = new Map<string, string>()
   const suggested = new Map<string, string>()
   const writes: Json[] = []
+  const queueReads: unknown[] = []
   let e2eKeyId = ''
   const service = (uid: string) => new Keychain({
-    async get(endpoint) {
+    async get(endpoint, params) {
       if (endpoint === 'e2e.fetchMyKeys') return identities.get(uid) ?? {}
+      if (endpoint === 'e2e.fetchUsersWaitingForGroupKey') {
+        queueReads.push(params?.roomIds)
+        const general = Array.from(identities, ([_id, e2e]) => ({ _id, public_key: e2e.public_key }))
+        return { usersWaitingForE2EKeys: { general: [{ _id: 'bad', public_key: 'invalid' }, ...general] } }
+      }
       if (endpoint === 'e2e.getUsersOfRoomWithoutKey') {
         return { users: Array.from(identities, ([_id, e2e]) => ({ _id, e2e })).filter(user => !wrapped.has(user._id)) }
       }
@@ -50,7 +56,8 @@ function network(loseKeyResponse = false) {
     },
   }, uid)
   return {
-    service, writes, wrapped, suggested,
+    service, writes, wrapped, suggested, queueReads,
+    get keyId() { return e2eKeyId },
     async refresh(keys: Keychain, uid: string) {
       const current = room('general', { encrypted: true, type: 'p' })
       await keys.reconcile([current], [{ _id: 'general', e2eKeyId }],
@@ -111,6 +118,35 @@ describe('Rocket.Chat encryption interoperability', () => {
     server.wrapped.delete('bob')
     expect(await server.refresh(second, 'bob')).toBe('waiting')
     expect(await second.read(m)).toBe(m)
+  })
+
+  it('coalesces requests, verifies recipients via REST and cancels pending distribution on revocation', async () => {
+    const server = network()
+    const owner = server.service('alice')
+    const member = server.service('bob')
+    await owner.create(crypto.randomUUID())
+    await server.refresh(owner, 'alice')
+    await owner.prepare('general', true)
+    await member.create(crypto.randomUUID())
+    vi.useFakeTimers()
+    try {
+      owner.requestReceived('general', 'wrong-key')
+      owner.requestReceived('other', server.keyId)
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(server.queueReads).toHaveLength(0)
+      owner.requestReceived('general', server.keyId)
+      owner.requestReceived('general', server.keyId)
+      await vi.advanceTimersByTimeAsync(1100)
+      await vi.waitFor(() => expect([...server.suggested.keys()]).toEqual(['bob']))
+      expect(server.queueReads).toEqual([['general']])
+      expect(await server.refresh(member, 'bob')).toBe('ready')
+      owner.requestReceived('general', server.keyId)
+      owner.forget('general')
+      await vi.advanceTimersByTimeAsync(11000)
+      expect(server.queueReads).toHaveLength(1)
+      expect(server.suggested.size).toBe(0)
+      await expect(owner.share('general')).rejects.toMatchObject({ reason: 'denied' })
+    } finally { owner.lock(); member.lock(); vi.useRealTimers() }
   })
 
   it('keeps old room keys read-only and refuses a proposed key with a different ID', async () => {

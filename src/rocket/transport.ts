@@ -19,7 +19,7 @@ interface Call {
   auth?: Auth
 }
 
-type Query = Record<string, string | boolean | number | undefined>
+type Query = Record<string, string | boolean | number | string[] | undefined>
 type SecondFactor = { method: string; code: string }
 
 function payload(response: Reply, login = false): Json {
@@ -125,7 +125,10 @@ export class Transport {
 
   get(endpoint: string, params: Query = {}) {
     const query = new URLSearchParams()
-    for (const [key, value] of Object.entries(params)) if (value !== undefined) query.set(key, String(value))
+    for (const [key, value] of Object.entries(params)) {
+      if (Array.isArray(value)) for (const item of value) query.append(key + '[]', item)
+      else if (value !== undefined) query.set(key, String(value))
+    }
     const path = endpoint === 'info' ? '/api/info' : '/api/v1/' + endpoint
     return this.request(path + (query.size ? '?' + query.toString() : ''), 'GET')
   }

@@ -193,6 +193,7 @@ export type StreamEvent =
   | { kind: 'delete'; rid: string; id: string }
   | { kind: 'typing'; rid: string; username: string; active: boolean; thread?: string }
   | { kind: 'rooms'; rid?: string; removed?: boolean; bulk?: boolean }
+  | { kind: 'key-request'; rid: string; keyId: string }
   | { kind: 'notification'; rid: string; id: string; thread?: string; sender: string; text: string }
   | { kind: 'presence'; id: string; status: Presence; text?: string }
   | { kind: 'state'; state: 'connected' | 'lost' | 'denied' }
@@ -213,6 +214,8 @@ export interface Encryption {
   reset(method: string, code: string): Promise<void>
   prepare(rid: string, initialize: boolean): Promise<boolean>
   share(rid: string): Promise<number>
+  requestReceived(rid: string, keyId: string): void
+  forget(rid: string): void
   lock(): void
 }
 

@@ -5,6 +5,7 @@ import { app } from '../app/store'
 import type { Workspace } from '../app/workspace'
 import type { Encryption } from '../domain/model'
 import { ClientError, problem } from '../rocket/errors'
+import { requestEmailCode } from '../rocket/client'
 
 const { ws, keys } = defineProps<{ ws: Workspace; keys: Encryption }>()
 type Mode = 'loading' | 'locked' | 'ready' | 'setup' | 'change' | 'reset'
@@ -32,7 +33,10 @@ async function act(job: () => Promise<void>) {
   busy.value = true
   error.value = result.value = ''
   try { await job() }
-  catch (e) { error.value = e instanceof DOMException ? 'Не удалось обработать ключи этой комнаты.' : problem(e).message }
+  catch (e) {
+    if (problem(e).reason === 'expired') ws.error(e)
+    else error.value = e instanceof DOMException ? 'Не удалось обработать ключи этой комнаты.' : problem(e).message
+  }
   finally { busy.value = false }
 }
 
@@ -40,13 +44,17 @@ function lookup() {
   return act(async () => page(await keys.state()))
 }
 
+function emailCode() {
+  return act(async () => {
+    await requestEmailCode(ws.server, ws.user.username)
+    result.value = 'Код запрошен. Проверьте почту.'
+  })
+}
+
 async function submit() {
   if (mode.value === 'reset') {
     if (!agreed.value) return
-    await keys.reset(method.value, code.value)
-    ws.lockKeys()
-    page('setup')
-    result.value = 'Ключи сброшены на сервере. Настройте новый пароль шифрования.'
+    await ws.resetKeys(method.value, code.value)
     return
   }
   if (mode.value === 'locked') await keys.unlock(current.value)
@@ -139,9 +147,9 @@ onMounted(lookup)
     </section>
     <form v-else class="stack" @submit.prevent="act(submit)">
       <template v-if="mode === 'reset'">
-        <p class="note warning">На всех устройствах аккаунта могут стать недоступны старые сообщения и файлы. Сначала попробуйте сменить пароль шифрования на устройстве с открытыми ключами.</p>
+        <p class="note warning">Сервер завершит сеансы на всех устройствах. Старые сообщения и файлы могут стать недоступны. Сначала попробуйте сменить пароль шифрования на устройстве с открытыми ключами.</p>
         <label class="field">Подтвердите действие
-          <select v-model="method" @change="code = ''">
+          <select v-model="method" :disabled="busy" @change="code = result = error = ''">
             <option value="totp">Код из приложения</option>
             <option value="email">Код из письма</option>
             <option value="password">Пароль аккаунта</option>
@@ -150,6 +158,7 @@ onMounted(lookup)
         <label class="field">{{ method === 'password' ? 'Пароль аккаунта' : 'Код подтверждения' }}
           <input v-model="code" required type="password" class="input" :autocomplete="method === 'password' ? 'current-password' : 'one-time-code'"/>
         </label>
+        <button v-if="method === 'email'" class="link" type="button" :disabled="busy || !ws.online" @click="emailCode">Запросить код по почте</button>
         <label class="check"><input v-model="agreed" required type="checkbox"/> Я понимаю, что доступ к переписке может быть потерян</label>
       </template>
       <template v-else>
