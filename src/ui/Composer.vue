@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { AtSign, Bold, Check, Code, Italic, LetterText, LoaderCircle, Mic, Paperclip, Quote, SendHorizontal, Smile, Square, Strikethrough, Trash2, X } from '@lucide/vue'
 import type { Workspace } from '../app/workspace'
 import { app } from '../app/store'
-import { canWrite, draftKey } from '../domain/history'
+import { attachmentMode, canWrite, draftKey } from '../domain/history'
 import type { Message } from '../domain/model'
 import { emoji } from '../domain/markup'
 import { sizeLabel } from '../domain/settings'
@@ -28,6 +28,9 @@ let discard = false
 let disposed = false
 const time = computed(() => `${Math.floor(seconds.value / 60)}:${String(seconds.value % 60).padStart(2, '0')}`)
 const room = computed(() => props.ws.room)
+const fileMode = computed(() => attachmentMode(!!room.value?.encrypted, props.ws.server.encryption))
+const selectedMode = ref(fileMode.value)
+const modeChanged = computed(() => files.value.length > 0 && selectedMode.value !== fileMode.value)
 const disabled = computed(() => room.value ? canWrite(room.value, props.ws.server.readOnly) : '')
 const placeholder = computed(() => {
   if (props.thread) return 'Ответить в треде'
@@ -72,8 +75,10 @@ async function insert(prefix: string, suffix = '', replacing = 0) {
 function quote(message: Message) {
   void insert('> ' + message.author.name + ' — ' + message.text.replace(/\s+/g, ' ').slice(0, 400) + '\n')
 }
-function addFiles(incoming: File[]) {
-  if (disabled.value) return
+function addFiles(incoming: File[], mode = fileMode.value) {
+  if (disabled.value || busy.value || !incoming.length) return
+  if (mode === 'blocked') { app.notice('Вложения в этой комнате недоступны.'); return }
+  if (!files.value.length) selectedMode.value = mode
   files.value.push(...incoming)
   input.value?.focus()
 }
@@ -87,7 +92,7 @@ function paste(event: ClipboardEvent) {
   if (items.length) { event.preventDefault(); addFiles(items) }
 }
 async function submit() {
-  if (busy.value || !ready.value || disabled.value || recording.value) return
+  if (busy.value || !ready.value || disabled.value || recording.value || modeChanged.value) return
   busy.value = true
   const value = text.value
   await props.ws.run(async () => {
@@ -128,7 +133,8 @@ function endRecord(cancel = false) {
   recorder?.stream.getTracks().forEach(track => track.stop())
 }
 async function record() {
-  if (busy.value || recording.value) return
+  const mode = fileMode.value
+  if (busy.value || recording.value || mode === 'blocked') return
   busy.value = true
   let stream: MediaStream | undefined
   try {
@@ -143,7 +149,7 @@ async function record() {
       if (discard || disposed || !chunks.length) return
       const type = (audio.mimeType || chunks[0]?.type || 'audio/webm').split(';')[0]!
       const ext = type.includes('mp4') ? 'm4a' : type.split('/')[1] || 'webm'
-      addFiles([new File(chunks, `Аудио-${Date.now()}.${ext}`, { type })])
+      addFiles([new File(chunks, `Аудио-${Date.now()}.${ext}`, { type })], mode)
     }
     audio.onerror = () => { endRecord(true); app.notice('Не удалось записать звук.') }
     audio.start(1000)
@@ -162,6 +168,13 @@ defineExpose({ quote, addFiles, focus: () => input.value?.focus() })
 
 <template>
   <div class="composer">
+    <div v-if="modeChanged" role="alert" class="file-policy">Режим шифрования изменился. Уберите файлы и прикрепите их заново.</div>
+    <div v-else-if="room?.encrypted && fileMode === 'plain'" role="status" class="file-policy">
+      Сервер отключил шифрование файлов и голосовых сообщений. Текст отправляется отдельно с шифрованием.
+    </div>
+    <div v-else-if="fileMode === 'blocked'" role="status" class="file-policy">
+      Сервер отключил шифрование файлов и запретил открытые вложения.
+    </div>
     <div v-if="disabled" class="readonly note">{{ disabled }}</div>
     <template v-else>
       <div v-if="typing" class="typing">{{ typing }} {{ typing.includes(',') ? 'печатают' : 'печатает' }}…</div>
@@ -196,7 +209,7 @@ defineExpose({ quote, addFiles, focus: () => input.value?.focus() })
         </div>
         <div v-else class="editor">
           <input ref="picker" hidden type="file" multiple @change="selectFiles" />
-          <button class="icon" aria-label="Прикрепить файл" title="Прикрепить файл" :disabled="busy" @click="picker?.click()"><Paperclip class="lg"/></button>
+          <button class="icon" aria-label="Прикрепить файл" title="Прикрепить файл" :disabled="busy || fileMode === 'blocked' || modeChanged" @click="picker?.click()"><Paperclip class="lg"/></button>
           <textarea ref="input" v-model="text" rows="1" :aria-label="thread ? 'Ответ в треде' : 'Сообщение'" :placeholder="placeholder"
             :disabled="busy" @input="changed" @paste="paste" @keydown="keydown" />
           <button class="icon format-button" :class="{ active: formatting }" aria-label="Форматирование" title="Форматирование" @click="formatting = !formatting"><LetterText class="lg"/></button>
@@ -204,8 +217,8 @@ defineExpose({ quote, addFiles, focus: () => input.value?.focus() })
             <template #trigger><Smile class="lg"/></template>
             <div class="emoji-grid"><button v-for="symbol in emojis" :key="symbol" @click="insert(symbol)">{{ symbol }}</button></div>
           </Menu>
-          <button v-if="!ready" class="icon mic" aria-label="Записать голосовое сообщение" title="Записать голосовое сообщение" :disabled="busy" @click="record"><Mic class="lg"/></button>
-          <button v-else class="icon send" aria-label="Отправить" title="Отправить" :disabled="busy" @click="submit"><LoaderCircle v-if="busy" class="spinner"/><SendHorizontal v-else/></button>
+          <button v-if="!ready" class="icon mic" aria-label="Записать голосовое сообщение" title="Записать голосовое сообщение" :disabled="busy || fileMode === 'blocked'" @click="record"><Mic class="lg"/></button>
+          <button v-else class="icon send" aria-label="Отправить" title="Отправить" :disabled="busy || modeChanged" @click="submit"><LoaderCircle v-if="busy" class="spinner"/><SendHorizontal v-else/></button>
         </div>
       </div>
       <div v-if="files.length" class="help attached"><Check class="sm"/> Файлы подготовлены. Нажмите «Отправить».</div>
@@ -216,6 +229,7 @@ defineExpose({ quote, addFiles, focus: () => input.value?.focus() })
 <style scoped>
 .composer { position: relative; margin: 0 var(--gutter); padding: 9px 0 calc(23px + var(--safe-bottom)); flex: none; }
 .readonly { text-align: center; }
+.file-policy { margin-bottom: 8px; padding: 8px 12px; font-size: 12px; line-height: 1.45; color: var(--warn); background: var(--warn-bg); border-radius: 9px; }
 .write { background: var(--canvas); border: 1px solid var(--border); border-radius: 15px; box-shadow: 0 2px 6px #10172a08; }
 .write:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--accent-bg); }
 .editor,.record { padding: 10px 11px; display: flex; align-items: flex-end; gap: 2px; }

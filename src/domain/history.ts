@@ -1,4 +1,4 @@
-import type { Changes, Message, Room, ThreadPreference } from './model'
+import type { Changes, Message, Room, Server, ThreadPreference } from './model'
 
 export function reconcile(current: Message[], changes: Changes, rid: string): Message[] {
   const dropped = new Set(changes.deleted)
@@ -12,6 +12,13 @@ export function reconcile(current: Message[], changes: Changes, rid: string): Me
 }
 
 export const inTimeline = (m: Message) => !m.thread || !!m.mirror
+
+export function attachmentMode(encrypted: boolean, policy: Server['encryption']) {
+  if (!encrypted) return 'plain'
+  if (!policy?.enabled) return 'blocked'
+  if (policy.files) return 'encrypted'
+  return policy.files === false && policy.allowUnencrypted === true ? 'plain' : 'blocked'
+}
 
 export function offlineSearch(messages: Message[], query: string): Message[] {
   const pattern = query.trim().toLocaleLowerCase()

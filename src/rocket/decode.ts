@@ -49,6 +49,7 @@ export function decodeServer(url: string, info: Json, settings: Json[]): Server 
       defaultPrivate: options.get('E2E_Enabled_Default_PrivateRooms') === true,
       forcePrivate: options.get('E2E_Force_Encryption_For_Private_Rooms') === true,
       files: options.get('E2E_Enable_Encrypt_Files') !== false,
+      allowUnencrypted: options.get('E2E_Allow_Unencrypted_Messages') === true,
     },
   }
 }

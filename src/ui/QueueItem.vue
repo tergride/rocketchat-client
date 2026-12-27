@@ -45,7 +45,7 @@ async function commit() {
       <div class="flex line" :class="{ danger: error }" role="status">
         <CircleAlert v-if="error" class="sm"/><LoaderCircle v-else-if="post.status === 'sending'" class="spinner sm"/><Clock3 v-else class="sm"/>
         {{ status }}
-        <button v-if="post.status !== 'sending' && !post.verify && !editing" class="link" @click="value = post.text; editing = true">Изменить</button>
+        <button v-if="post.status !== 'sending' && !post.verify && !post.file?.withoutE2EE && !editing" class="link" @click="value = post.text; editing = true">Изменить</button>
         <button v-if="error" class="link" :disabled="!ws.online" @click="ws.run(() => ws.outbox.retryNow(post.id))">{{ post.verify ? 'Сверить' : 'Повторить' }}</button>
         <button v-if="post.status !== 'sending' || post.file && !post.verify" class="link" @click="ws.run(() => ws.outbox.cancel(post.id))">Отменить</button>
       </div>

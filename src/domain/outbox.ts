@@ -1,5 +1,5 @@
-import { canWrite, draftKey, newId } from './history'
-import type { Client, Message, Outgoing, Room } from './model'
+import { attachmentMode, canWrite, draftKey, newId } from './history'
+import type { Client, Message, Outgoing, Room, Server } from './model'
 import { ClientError, problem } from '../rocket/errors'
 import type { AccountStorage } from '../storage/database'
 
@@ -9,7 +9,8 @@ export interface Delivery {
   queue: Outgoing[]
   userId: string
   ready(): boolean
-  limits?(): { maxFile: number; maxMessage: number; readOnly?: boolean }
+  limits?(): Pick<Server, 'maxFile' | 'maxMessage' | 'readOnly' | 'encryption'>
+  refreshLimits?(): Promise<void>
   room(id: string): Room | undefined
   confirmed(message: Message, fromFeed: boolean): void
   failed(error: ClientError): void
@@ -53,14 +54,19 @@ export class Outbox {
     const room = this.requireWritable(input.rid)
     const last = this.io.queue.at(-1)?.created ?? 0
     const baseTime = Math.max(last + 1, Date.now())
-    const entries = (input.files.length ? input.files : [undefined]).map((file, index) => {
+    const mode = attachmentMode(room.encrypted, this.io.limits?.().encryption)
+    if (input.files.length && mode === 'blocked') throw new ClientError('denied', 'Сервер запрещает отправку вложений без шифрования.')
+    const openFile = room.encrypted && mode === 'plain'
+    // A plaintext media confirmation must never carry an encrypted room's caption.
+    const parts = !input.files.length || openFile && text ? [undefined, ...input.files] : input.files
+    const entries = parts.map((file, index) => {
       if (file && (!file.size || input.maxFile > 0 && file.size > input.maxFile)) {
         throw new ClientError('large', file.size ? 'Файл превышает лимит сервера.' : 'Нельзя отправить пустой файл.')
       }
       const item: Outgoing = {
         rid: input.rid, id: newId(), created: baseTime + index, text: index === 0 ? text : '',
         status: 'waiting', attempts: 0, thread: input.thread, mirror: input.mirror, secure: room.encrypted,
-        file: file && { name: file.name, size: file.size, type: file.type },
+        file: file && { name: file.name, size: file.size, type: file.type, withoutE2EE: openFile || undefined },
       }
       return { item, data: file }
     })
@@ -95,7 +101,7 @@ export class Outbox {
 
   async edit(id: string, text: string) {
     const item = this.io.queue.find(entry => entry.id === id)
-    if (!item || item.verify || item.status === 'sending' || !text.trim() && !item.file) return
+    if (!item || item.verify || item.file?.withoutE2EE || item.status === 'sending' || !text.trim() && !item.file) return
     const changed = { ...item, text: text.trim() }
     await this.io.disk?.savePost(changed)
     item.text = changed.text
@@ -201,6 +207,12 @@ export class Outbox {
       let message = item.verify ? await this.verify(item) : undefined
       signal.throwIfAborted()
       if (!message) {
+        // Never send clear bytes in an encrypted room using only cached workspace settings.
+        if (item.file?.withoutE2EE) {
+          await this.io.refreshLimits?.()
+          signal.throwIfAborted()
+          this.requireWritable(item.rid, item.secure)
+        }
         const limits = this.io.limits?.()
         if (limits && (limits.maxFile > 0 && (item.file?.size ?? 0) > limits.maxFile ||
           limits.maxMessage > 0 && item.text.length > limits.maxMessage)) {

@@ -1,5 +1,6 @@
 import type { Auth, Client, Collection, Directory, Message, Outgoing, Page, Presence, RelatedKind, Room, RoomCreation, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
 import { array, decodeMe, decodeMessage, decodeMessages, decodeRooms, decodeServer, decodeUser, object, preference, required, rows, string, type Json } from './decode'
+import { attachmentMode } from '../domain/history'
 import { ClientError } from './errors'
 import { encryptFile, fileInfo, fileMessage } from './encryption/files'
 import { Keychain } from './encryption/session'
@@ -12,6 +13,7 @@ const publicKeys = [
   'FileUpload_MaxFileSize', 'Accounts_Default_User_Preferences_alsoSendThreadToChannel',
   'Cloud_Workspace_AirGapped_Restrictions_Remaining_Days',
   'E2E_Enable', 'E2E_Enabled_Default_PrivateRooms', 'E2E_Force_Encryption_For_Private_Rooms', 'E2E_Enable_Encrypt_Files',
+  'E2E_Allow_Unencrypted_Messages',
 ]
 const apiGroup = (room: Room) => ({ c: 'channels', p: 'groups', d: 'dm' })[room.type]
 const iso = (value: number) => new Date(value).toISOString()
@@ -127,21 +129,30 @@ export class RocketClient implements Client {
     return this.message(await this.api.get('chat.getMessage', { msgId: id }), undefined, id)
   }
 
+  private encryptAttachment(item: Outgoing) {
+    if (!item.file) throw new ClientError('invalid')
+    if (!this.encryption.secure(item.rid, !!item.secure)) return false
+    const mode = attachmentMode(true, this.server.encryption)
+    if (item.file.withoutE2EE && mode === 'plain' && !item.text && !item.file.encryption) return false
+    if (!item.file.withoutE2EE && mode === 'encrypted') return true
+    throw new ClientError('denied', 'Режим шифрования файлов изменился. Отмените отправку и прикрепите файл заново.')
+  }
+
   async send(item: Outgoing) {
-    const secure = this.encryption.secure(item.rid, !!item.secure)
     const thread = item.thread ? { tmid: item.thread, tshow: !!item.mirror } : {}
     if (item.file) {
       const fileId = required(item.file.uploadedId)
       const route = `rooms.mediaConfirm/${segment(item.rid)}/${segment(fileId)}`
       const fields: Json = { msg: item.text, ...thread }
-      if (secure) {
+      if (this.encryptAttachment(item)) {
         const { info, body } = fileMessage(item)
         const [fileContent, content] = await Promise.all([this.encryption.seal(item.rid, info), this.encryption.seal(item.rid, body)])
         Object.assign(fields, { t: 'e2e', msg: '', fileContent, content })
       }
       return this.message(await this.api.post(route, fields), item.rid)
     }
-    const fields = secure ? { t: 'e2e', e2e: 'pending', content: await this.encryption.seal(item.rid, { msg: item.text }) }
+    const fields = this.encryption.secure(item.rid, !!item.secure)
+      ? { t: 'e2e', e2e: 'pending', content: await this.encryption.seal(item.rid, { msg: item.text }) }
       : { msg: item.text }
     const message = { _id: item.id, rid: item.rid, ...thread, ...fields }
     return this.message(await this.api.post('chat.sendMessage', { message }), item.rid, item.id)
@@ -151,8 +162,7 @@ export class RocketClient implements Client {
     if (!item.file) throw new ClientError('invalid')
     let name = required(item.file.name)
     let content: string | undefined
-    if (this.encryption.secure(item.rid, !!item.secure)) {
-      if (!this.server.encryption?.files) throw new ClientError('denied', 'Сервер отключил шифрование файлов. Вложение не отправлено.')
+    if (this.encryptAttachment(item)) {
       const sealed = await encryptFile(data, name)
       item.file.encryption = sealed.metadata
       item.file.type ||= 'application/octet-stream'

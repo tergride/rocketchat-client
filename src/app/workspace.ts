@@ -97,6 +97,7 @@ export class Workspace {
       disk: this.disk, client: this.client, queue: this.state.queue, userId: this.user.id,
       ready: () => this.online && this.verified, room: rid => this.findRoom(rid),
       limits: () => this.server,
+      refreshLimits: () => this.refreshSettings(),
       confirmed: (m, fromFeed) => {
         if (!fromFeed) this.accept(m)
         if (m.thread) void this.fetchMessage(m.thread, m.rid)
@@ -158,20 +159,23 @@ export class Workspace {
     return this.reconnectTask
   }
 
+  private async refreshSettings() {
+    const config = await this.client.settings?.()
+    if (this.closed || !config) return
+    Object.assign(this.identity.server, config)
+    this.nextSettingsCheck = Date.now() + 120000
+  }
+
   private async connect(preferred?: string) {
     try {
       if (!this.verified) {
-        const [me, config] = await Promise.all([this.client.me(), this.client.settings?.()])
+        const [me] = await Promise.all([this.client.me(), this.refreshSettings()])
         if (this.closed) return
-        if (config) Object.assign(this.identity.server, config)
-        this.nextSettingsCheck = Date.now() + 120000
         Object.assign(this.identity, me)
         this.state.profiles.set(this.user.username, this.user)
       } else if (this.client.settings && (this.server.readOnly || Date.now() >= this.nextSettingsCheck)) {
-        const config = await this.client.settings()
+        await this.refreshSettings()
         if (this.closed) return
-        Object.assign(this.identity.server, config)
-        this.nextSettingsCheck = Date.now() + 120000
       }
       await this.refreshRooms(preferred)
       if (this.closed) return

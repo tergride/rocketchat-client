@@ -20,7 +20,7 @@ export interface Server {
   maxFile: number
   threads: boolean
   discussions?: boolean
-  encryption?: { enabled: boolean; defaultPrivate: boolean; forcePrivate: boolean; files: boolean }
+  encryption?: { enabled: boolean; defaultPrivate: boolean; forcePrivate: boolean; files: boolean; allowUnencrypted?: boolean }
 }
 
 export interface User {
@@ -180,7 +180,7 @@ export interface Outgoing {
   mirror?: boolean
   text: string
   secure?: boolean
-  file?: { name: string; type: string; size: number; uploadedId?: string; url?: string; encryption?: EncryptedFile }
+  file?: { name: string; type: string; size: number; uploadedId?: string; url?: string; encryption?: EncryptedFile; withoutE2EE?: true }
   status: Status
   reason?: string
   progress?: number

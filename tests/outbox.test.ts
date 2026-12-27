@@ -20,6 +20,45 @@ function setup(queue: Outgoing[], writable = true, maxFile = 0) {
   return { outbox, send, get, changes, confirmed, failed, queue }
 }
 
+describe('file policy in encrypted rooms', () => {
+  const file = new File(['sample'], 'voice.ogg', { type: 'audio/ogg' })
+  const input = { rid: 'private', thread: 'root', mirror: false, text: 'private caption', files: [file], maxFile: 0, limitMB: 40 }
+
+  function offline(allowUnencrypted?: boolean) {
+    const queue: Outgoing[] = []
+    const disk = { enqueue: vi.fn(), posts: vi.fn(), savePost: vi.fn(), copy: vi.fn(), removePost: vi.fn() }
+    const outbox = new Outbox({
+      client: { send: vi.fn(), get: vi.fn(), upload: vi.fn(), changes: vi.fn() }, queue, disk,
+      ready: () => false, userId: 'alice', room: id => room(id, { encrypted: true, keyState: 'ready' }),
+      limits: () => ({ maxFile: 0, maxMessage: 0, encryption: {
+        enabled: true, files: false, defaultPrivate: false, forcePrivate: false, allowUnencrypted,
+      } }),
+      confirmed() {}, failed() {}, changed() {},
+    })
+    return { outbox, queue, disk }
+  }
+
+  it('stores the protected caption separately and never adds text to the open file on edit', async () => {
+    const { outbox, queue, disk } = offline(true)
+    await outbox.enqueue(input)
+    expect(disk.enqueue).toHaveBeenCalledOnce()
+    expect(queue).toHaveLength(2)
+    expect(queue[0]).toMatchObject({ text: input.text, secure: true, thread: 'root', mirror: false })
+    expect(queue[0]?.file).toBeUndefined()
+    expect(queue[1]).toMatchObject({ text: '', secure: true, file: { withoutE2EE: true }, thread: 'root', mirror: false })
+    await outbox.edit(queue[1]!.id, 'new caption')
+    expect(queue[1]?.text).toBe('')
+    expect(disk.savePost).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, false])('rejects the entire submission when plaintext permission is %s', async allow => {
+    const { outbox, queue, disk } = offline(allow)
+    await expect(outbox.enqueue(input)).rejects.toMatchObject({ reason: 'denied' })
+    expect(disk.enqueue).not.toHaveBeenCalled()
+    expect(queue).toHaveLength(0)
+  })
+})
+
 describe('delivery after losing a response', () => {
   it('removes a live echo immediately even when the HTTP response is still pending and fails', async () => {
     const { outbox, send, queue, confirmed, failed } = setup([post('first')])
