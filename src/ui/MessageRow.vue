@@ -12,6 +12,7 @@ import RichText from './RichText.vue'
 import AttachmentView from './AttachmentView.vue'
 import DialogFrame from './DialogFrame.vue'
 import Menu from './Menu.vue'
+import ThreadBadge from './ThreadBadge.vue'
 
 const props = defineProps<{ ws: Workspace; message: Message; grouped?: boolean; thread?: boolean; root?: boolean }>()
 const emit = defineEmits<{ quote: [message: Message] }>()
@@ -98,7 +99,7 @@ defineExpose({ edit })
         <button v-if="threads && message.replies" class="thread-label replies" @click="ws.openThread(message)">
           <MessageSquare class="sm"/> {{ replies(message.replies) }}
           <span v-if="message.replyTime">Последний в {{ timeLabel(message.replyTime) }}</span>
-          <i v-if="ws.room?.threadUnread.includes(message.id)" aria-label="Новые ответы"/>
+          <ThreadBadge :ws="ws" :root="message"/>
         </button>
       </div>
       <div v-if="!editing && !locked" class="tools">
@@ -160,7 +161,6 @@ defineExpose({ edit })
 .message .thread-label { font-size: 12px; font-weight: 570; color: var(--accent-text); padding: 2px 0; gap: 6px; }
 .message .thread-label:hover { text-decoration: underline; }
 .message .replies { margin-top: 7px; }
-.message .replies i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .message .replies span { color: var(--muted); font-weight: 430; margin-left: 2px; font-size: 11px; }
 .message .reactions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .message .reactions button { display: inline-flex; gap: 5px; border: 1px solid var(--line); background: var(--sidebar); font-size: 14px;

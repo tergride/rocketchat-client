@@ -25,7 +25,7 @@ export const mirrorReply = (preference: ThreadPreference, replies: number) =>
   preference === 'always' || (preference === 'default' && !replies)
 
 export function syncOrder(rooms: Room[], current: string, lastViews: Record<string, number>) {
-  const score = (r: Room) => r.id === current ? 3 : r.mentions || r.unread || r.alert ? 2 : 1
+  const score = (r: Room) => r.id === current ? 3 : r.mentions || r.unread || r.alert || r.threadUnread.length ? 2 : 1
   return rooms.filter(room => room.id === current || Object.hasOwn(lastViews, room.id))
     .sort((a, b) => score(b) - score(a) || (lastViews[b.id] ?? 0) - (lastViews[a.id] ?? 0))
 }

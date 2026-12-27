@@ -63,7 +63,20 @@ export interface Room {
   lastTime: number
   lastText: string
   threadUnread: string[]
+  threadMentions?: string[]
+  threadsCheckedAt?: number
+  threadReads?: { id: string; time: number }[]
+  threadCounts?: ThreadCount[]
   members: number
+}
+
+export interface ThreadCount {
+  id: string
+  since?: number
+  value: number
+  partial: boolean
+  checked?: number
+  revision?: number
 }
 
 export interface EncryptedFile {

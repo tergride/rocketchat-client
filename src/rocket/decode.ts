@@ -197,7 +197,9 @@ export function decodeRooms(rooms: Json[], subs: Json[], user: User): Room[] {
       readOnly: room.ro === true && !writable || strings(room.muted).includes(user.username) || !!sub.blocked || !!sub.blocker,
       unread: number(sub.unread), alert: sub.alert === true, mentions: number(sub.userMentions) + number(sub.groupMentions),
       lastRead: time(sub.ls), lastTime: time(room.lm) || time(last.ts) || time(room.ts),
-      lastText, threadUnread: strings(sub.tunread), members: number(room.usersCount) || strings(room.usernames).length,
+      lastText, threadUnread: [...new Set(strings(sub.tunread))],
+      threadMentions: [...new Set([...strings(sub.tunreadUser), ...strings(sub.tunreadGroup)])],
+      members: number(room.usersCount) || strings(room.usernames).length,
     })
   }
   return result.sort((a, b) => b.lastTime - a.lastTime)

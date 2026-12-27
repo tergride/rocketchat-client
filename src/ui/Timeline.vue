@@ -7,6 +7,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowDown, CloudOff, Hash, LoaderCircle, LockKeyhole, RefreshCw, UploadCloud } from '@lucide/vue'
 import type { Message } from '../domain/model'
 import { draftKey, inTimeline } from '../domain/history'
+import { threadCount } from '../domain/threads'
 import type { Workspace } from '../app/workspace'
 import { app } from '../app/store'
 import { dayLabel, sameDay } from './format'
@@ -36,7 +37,7 @@ const pending = computed(() => ws.state.queue.filter(item => item.rid === rid &&
 const loading = computed(() => thread ? ws.state.threadLoading : ws.feeds.loading.has(rid))
 const localMore = computed(() => messages.value.length > visible.value)
 const more = computed(() => localMore.value || ws.online && (thread ? ws.state.threadMore : ws.feeds.sync.get(rid)?.more))
-const unseen = ref(room.value?.unread && room.value.lastRead ? room.value.lastRead : 0)
+const unseen = ref(thread && room.value ? threadCount(room.value, thread)?.since ?? 0 : room.value?.unread && room.value.lastRead ? room.value.lastRead : 0)
 const firstUnread = computed(() => unseen.value && messages.value.find(m => m.time > unseen.value && m.author.id !== ws.user.id)?.id)
 let observer: ResizeObserver | undefined
 let initialized = false

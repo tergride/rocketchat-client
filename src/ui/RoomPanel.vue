@@ -10,13 +10,14 @@ import { replies, shortTime } from './format'
 import Avatar from './Avatar.vue'
 import AttachmentView from './AttachmentView.vue'
 import Timeline from './Timeline.vue'
+import ThreadBadge from './ThreadBadge.vue'
 
 const props = defineProps<{ ws: Workspace; panel: Panel }>()
 const { ws, panel } = props
 const titles = { search: 'Поиск в комнате', pinned: 'Закреплённые', starred: 'Сохранённые', threads: 'Треды', files: 'Файлы', members: 'Участники', thread: 'Тред' }
 const filters: Record<ThreadFilter, string> = { all: 'Все', following: 'Отслеживаемые', unread: 'Непрочитанные' }
 const current = ws.state.current
-const room = ws.room!
+const room = computed(() => ws.findRoom(current)!)
 const query = ref('')
 const search = ref<HTMLInputElement>()
 const filter = ref<ThreadFilter>('all')
@@ -50,14 +51,14 @@ async function load(reset = false) {
   busy.value = true
   try {
     if (panel === 'members') {
-      const result = await ws.client.members(room, offset)
+      const result = await ws.client.members(room.value, offset)
       if (stamp !== generation) return
       members.value.push(...result)
       for (const person of result) ws.state.profiles.set(person.username, person)
       offset += result.length
       more.value = result.length >= 50
     } else if (panel === 'files') {
-      const result = ws.online ? await ws.client.files(room, offset) :
+      const result = ws.online ? await ws.client.files(room.value, offset) :
         { files: ws.messages.flatMap(m => m.attachments), count: 0, more: false }
       if (stamp !== generation) return
       files.value.push(...result.files)
@@ -87,6 +88,9 @@ watch(query, () => {
   timer = setTimeout(() => { void load(true) }, 330)
 })
 watch(filter, () => { void load(true) })
+watch(() => room.value?.threadUnread.join(','), () => {
+  if (panel === 'threads' && filter.value === 'unread') void load(true)
+})
 onMounted(() => { search.value?.focus(); void load(true) })
 onBeforeUnmount(() => { generation++; clearTimeout(timer) })
 </script>
@@ -127,7 +131,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer) })
           <time class="muted">{{ shortTime(message.time) }}</time>
         </span>
         <span class="excerpt">{{ preview(message) }}</span>
-        <span v-if="panel === 'threads'" class="thread-info">{{ replies(message.replies) }} {{ room.threadUnread.includes(message.id) ? ' · Новые ответы' : '' }}</span>
+        <span v-if="panel === 'threads'" class="thread-info">{{ replies(message.replies) }} <ThreadBadge :ws="ws" :root="message"/></span>
       </button>
       <div v-if="busy" class="prompt"><LoaderCircle class="spinner"/></div>
       <button v-else-if="more" class="btn small next" @click="load()">Показать ещё</button>

@@ -6,6 +6,8 @@ import type { AccountSettings, Preferences } from '../domain/settings'
 import { ClientError, problem } from '../rocket/errors'
 import type { AccountStorage } from '../storage/database'
 import { Feeds } from './history'
+import { markThreadRead, syncThreadCounts } from '../domain/threads'
+import { ThreadCounts } from './threadCounts'
 
 interface Options {
   identity: Identity
@@ -23,6 +25,7 @@ interface Options {
 
 export type Panel = Collection | 'thread'
 export class Workspace {
+  readonly threadCounts: ThreadCounts
   readonly identity: Identity
   readonly settings: AccountSettings
   readonly client: Client
@@ -40,6 +43,7 @@ export class Workspace {
     threadMore: false,
     threadOffset: 0,
     threadLoading: false,
+    threadReady: false,
     jumpTo: '',
     busy: false,
     queue: [] as Outgoing[],
@@ -71,6 +75,11 @@ export class Workspace {
     this.disk = io.disk
     this.demo = io.demo
     this.state.profiles.set(this.user.username, this.user)
+    this.threadCounts = new ThreadCounts({
+      client: this.client, user: this.user.id, expired: io.expired,
+      room: () => this.online && (!this.room?.encrypted || this.room.keyState === 'ready') ? this.room : undefined,
+      saved: () => { void this.disk?.saveRooms(this.state.rooms).catch(error => this.error(error)) },
+    })
     this.feeds = new Feeds({
       disk: this.disk, client: this.client, current: () => this.state.current, rooms: () => this.state.rooms,
       received: m => {
@@ -104,7 +113,7 @@ export class Workspace {
   get closedSession() { return this.closed }
   get messages() { return this.feeds.get(this.state.current) }
   get root() { return this.messages.find(m => m.id === this.state.thread) }
-  get unread() { return this.state.rooms.reduce((n, room) => n + (room.muted ? 0 : room.unread || Number(room.alert)), 0) }
+  get unread() { return this.state.rooms.reduce((n, room) => n + (room.muted ? 0 : room.unread || room.threadUnread.length || Number(room.alert)), 0) }
   findRoom(rid: string) { return this.state.rooms.find(r => r.id === rid) }
 
   async start(preferred?: string) {
@@ -207,6 +216,7 @@ export class Workspace {
   }
 
   private async loadRooms(preferred?: string) {
+    const checkedAt = this.client.serverTime?.() ?? Date.now()
     const rooms = await this.client.rooms()
     if (this.closed) return
     const existing = new Set(rooms.map(r => r.id))
@@ -214,6 +224,7 @@ export class Workspace {
     let reopen = false
     for (const room of rooms) {
       const previous = this.findRoom(room.id)
+      syncThreadCounts(room, previous, checkedAt)
       if (previous && (room.encrypted !== previous.encrypted || room.keyState !== previous.keyState)) {
         if (this.state.current === room.id) {
           this.closePanel()
@@ -418,6 +429,7 @@ export class Workspace {
     this.state.threadOffset = 0
     this.state.threadMore = false
     this.state.threadLoading = false
+    this.state.threadReady = false
   }
 
   backPanel() {
@@ -441,13 +453,17 @@ export class Workspace {
   }
 
   async readThread(id: string) {
-    if (!this.online || this.state.thread !== id || this.readingThreads.has(id) || !this.room?.threadUnread.includes(id)) return
+    if (!this.online || !this.state.threadReady || this.state.thread !== id || this.readingThreads.has(id) || !this.room?.threadUnread.includes(id)) return
     const rid = this.room.id
     this.readingThreads.add(id)
+    const lastReply = this.messages.findLast(message => message.thread === id)?.time
     try {
       await this.client.readThread(id)
       const room = this.findRoom(rid)
-      if (room) room.threadUnread = room.threadUnread.filter(t => t !== id)
+      if (room) {
+        markThreadRead(room, id, lastReply)
+        await this.disk?.saveRooms(this.state.rooms)
+      }
     } catch (error) {
       if (problem(error).reason !== 'unsupported') this.error(error, true)
     } finally { this.readingThreads.delete(id) }
@@ -459,10 +475,12 @@ export class Workspace {
     this.state.threadLoading = true
     try {
       const data = await this.client.thread(thread, threadOffset)
-      if (this.state.thread !== thread || this.closed) return
+      if (this.state.thread !== thread || this.state.current !== current || this.closed) return
+      if (data.messages.some(message => message.rid !== current || message.thread !== thread)) throw new ClientError('invalid')
       this.state.threadOffset += data.messages.length
       this.state.threadMore = data.more
       await this.feeds.apply(current, { updated: data.messages, deleted: [] })
+      if (this.state.thread === thread && this.state.current === current) this.state.threadReady = true
     } catch (error) { this.error(error) }
     finally { if (this.state.thread === thread) this.state.threadLoading = false }
   }
@@ -567,6 +585,7 @@ export class Workspace {
     this.closed = true
     this.client.encryption?.lock()
     this.outbox.stop()
+    this.threadCounts.stop()
     this.feeds.stop()
     this.stream?.stop()
     clearTimeout(this.ticker)

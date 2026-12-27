@@ -186,7 +186,10 @@ export class DemoClient implements Client {
   }
 
   async read(id: string, value: boolean) { Object.assign(this.room(id), { unread: value ? 0 : 1, alert: !value }) }
-  async readThread(id: string) { this.room(this.lookup(id).rid).threadUnread = [] }
+  async readThread(id: string) {
+    const room = this.room(this.lookup(id).rid)
+    room.threadUnread = room.threadUnread.filter(root => root !== id)
+  }
   async favorite(id: string, value: boolean) { this.room(id).favorite = value }
   async mute(id: string, value: boolean) { this.room(id).muted = value }
   async thread(id: string) { return { messages: copy(this.timeline.filter(m => m.thread === id)), more: false } }

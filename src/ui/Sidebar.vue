@@ -78,7 +78,7 @@ function open(room: Room) {
               :aria-label="group.id === 'channels' ? 'Создать канал' : 'Написать человеку'" @click="app.dialog(group.id === 'channels' ? 'create' : 'directory')"><Plus class="sm"/></button>
           </div>
           <div v-if="!folded.has(group.id) || query">
-            <button v-for="room in group.rooms" :key="room.id" class="room" :class="{ current: room.id === ws.state.current, unread: room.unread || room.alert, direct: room.type === 'd' }"
+            <button v-for="room in group.rooms" :key="room.id" class="room" :class="{ current: room.id === ws.state.current, unread: room.unread || room.alert || room.threadUnread.length, direct: room.type === 'd' }"
               :aria-current="room.id === ws.state.current ? 'page' : undefined" :title="room.title" @click="open(room)">
               <Avatar v-if="room.type === 'd'" :ws="ws" :name="room.title" :username="room.peer" :size="app.preferences.showPreviews ? 35 : 28" presence/>
               <span v-else class="room-icon"><LockKeyhole v-if="room.type === 'p' || room.encrypted"/><Hash v-else/></span>
@@ -87,9 +87,10 @@ function open(room: Room) {
                 <span v-if="draft(room)" class="clip draft"><b>Черновик</b> {{ draft(room) }}</span>
                 <span v-else-if="room.type === 'd' && app.preferences.showPreviews && room.lastText" class="clip preview">{{ room.lastText }}</span>
               </span>
-              <AtSign v-if="room.mentions" class="sm" />
-              <span v-if="room.unread || room.threadUnread.length" class="count">{{ Math.min(99, room.unread || room.threadUnread.length) }}</span>
-              <span v-else-if="room.alert" class="dot" />
+              <AtSign v-if="room.mentions || room.threadMentions?.length" class="sm" />
+              <span v-if="room.threadUnread.length" class="count thread-count" :aria-label="'Непрочитанных тредов ' + room.threadUnread.length"><MessageSquarePlus class="sm"/>{{ room.threadUnread.length > 99 ? '99+' : room.threadUnread.length }}</span>
+              <span v-if="room.unread" class="count">{{ room.unread > 99 ? '99+' : room.unread }}</span>
+              <span v-else-if="room.alert && !room.threadUnread.length" class="dot" />
             </button>
           </div>
         </section>
@@ -157,6 +158,7 @@ section { margin-top: 11px; }
 .row-title { gap: 6px; }
 .when { margin-left: auto; font-size: 10.5px; font-weight: 450; color: var(--muted); white-space: nowrap; }
 .count,.dot { flex: none; background: var(--accent); color: white; border-radius: 16px; padding: 2px 6px; min-width: 19px; line-height: 15px; font-size: 11px; font-weight: 640; text-align: center; }
+.thread-count { display: inline-flex; gap: 3px; align-items: center; background: var(--accent-bg); color: var(--accent-text); }
 .dot { min-width: 8px; height: 8px; padding: 0; }
 .preview,.draft { font-size: 12px; font-weight: 420; margin-top: 3px; color: var(--secondary); }
 .draft b { color: var(--danger); font-weight: 550; }
