@@ -35,7 +35,8 @@ export function preview(message: Message) {
   return (message.system || message.text || message.attachments[0]?.name || 'Вложение').replace(/\s+/g, ' ').slice(0, 180)
 }
 
-export function canWrite(room: Room): string {
+export function canWrite(room: Room, serverReadOnly = false): string {
+  if (serverReadOnly) return 'Сервер перевёл рабочее пространство в режим только для чтения.'
   if (room.encrypted && room.keyState !== 'ready') return 'В этой комнате требуется сквозное шифрование. Отправка отключена.'
   if (room.archived) return 'Комната в архиве'
   if (room.readOnly) return 'Только для чтения'

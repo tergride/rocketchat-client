@@ -9,7 +9,7 @@ export interface Delivery {
   queue: Outgoing[]
   userId: string
   ready(): boolean
-  limits?(): { maxFile: number; maxMessage: number }
+  limits?(): { maxFile: number; maxMessage: number; readOnly?: boolean }
   room(id: string): Room | undefined
   confirmed(message: Message, fromFeed: boolean): void
   failed(error: ClientError): void
@@ -80,7 +80,7 @@ export class Outbox {
   private requireWritable(rid: string, secure?: boolean) {
     const room = this.io.room(rid)
     if (!room) throw new ClientError('denied', 'Комната больше недоступна.')
-    const reason = canWrite(room)
+    const reason = canWrite(room, this.io.limits?.().readOnly)
     if (reason) throw new ClientError('denied', reason)
     if (secure !== undefined && secure !== room.encrypted) {
       throw new ClientError('denied', 'Режим шифрования изменился. Отмените отправку и создайте сообщение заново.')
@@ -151,7 +151,7 @@ export class Outbox {
   }
 
   pump() {
-    if (!this.io.ready() || this.stopped) return
+    if (!this.io.ready() || this.stopped || this.io.limits?.().readOnly) return
     const rooms = new Set<string>()
     for (const item of this.io.queue) {
       if (rooms.has(item.rid)) continue

@@ -58,6 +58,7 @@ export class Workspace {
   private live = false
   private refreshTask?: Promise<void>
   private reconnectTask?: Promise<void>
+  private nextSettingsCheck = 0
   private ticker?: ReturnType<typeof setTimeout>
   private pendingRooms?: ReturnType<typeof setTimeout>
   private readonly bulkChanges = new Set<string>()
@@ -163,8 +164,14 @@ export class Workspace {
         const [me, config] = await Promise.all([this.client.me(), this.client.settings?.()])
         if (this.closed) return
         if (config) Object.assign(this.identity.server, config)
+        this.nextSettingsCheck = Date.now() + 120000
         Object.assign(this.identity, me)
         this.state.profiles.set(this.user.username, this.user)
+      } else if (this.client.settings && (this.server.readOnly || Date.now() >= this.nextSettingsCheck)) {
+        const config = await this.client.settings()
+        if (this.closed) return
+        Object.assign(this.identity.server, config)
+        this.nextSettingsCheck = Date.now() + 120000
       }
       await this.refreshRooms(preferred)
       if (this.closed) return
@@ -322,6 +329,9 @@ export class Workspace {
   private event(event: StreamEvent) {
     if (this.closed) return
     switch (event.kind) {
+      case 'session-revoked':
+        this.io.expired()
+        break
       case 'state':
         this.live = event.state === 'connected'
         if (event.state === 'denied') this.verified = false
@@ -588,6 +598,7 @@ export class Workspace {
   }
 
   async edit(message: Message, text: string) {
+    if (this.server.readOnly) throw new ClientError('denied', 'Рабочее пространство доступно только для чтения.')
     if (!text.trim()) throw new ClientError('invalid', 'Введите текст сообщения.')
     if (message.encrypted && (!message.unlocked || message.attachments.length)) throw new ClientError('denied')
     this.accept(await this.client.edit(message.rid, message.id, text.trim(), message.encrypted))

@@ -28,7 +28,7 @@ let discard = false
 let disposed = false
 const time = computed(() => `${Math.floor(seconds.value / 60)}:${String(seconds.value % 60).padStart(2, '0')}`)
 const room = computed(() => props.ws.room)
-const disabled = computed(() => room.value ? canWrite(room.value) : '')
+const disabled = computed(() => room.value ? canWrite(room.value, props.ws.server.readOnly) : '')
 const placeholder = computed(() => {
   if (props.thread) return 'Ответить в треде'
   const r = room.value

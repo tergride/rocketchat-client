@@ -14,6 +14,7 @@ export interface Server {
   build?: string
   loginForm: boolean
   ldap: boolean
+  readOnly?: boolean
   threadDefault: ThreadPreference
   maxMessage: number
   maxFile: number
@@ -194,6 +195,7 @@ export type StreamEvent =
   | { kind: 'typing'; rid: string; username: string; active: boolean; thread?: string }
   | { kind: 'rooms'; rid?: string; removed?: boolean; bulk?: boolean }
   | { kind: 'key-request'; rid: string; keyId: string }
+  | { kind: 'session-revoked' }
   | { kind: 'notification'; rid: string; id: string; thread?: string; sender: string; text: string }
   | { kind: 'presence'; id: string; status: Presence; text?: string }
   | { kind: 'state'; state: 'connected' | 'lost' | 'denied' }

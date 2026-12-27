@@ -27,6 +27,7 @@ const text = ref('')
 const input = ref<HTMLTextAreaElement>()
 
 async function edit() {
+  if (props.ws.server.readOnly) return
   text.value = props.message.text
   editing.value = true
   await nextTick()
@@ -117,16 +118,16 @@ defineExpose({ edit })
         <Menu label="Действия с сообщением">
           <template #trigger><Ellipsis /></template>
           <button v-if="threads" @click="ws.openThread(message)"><MessagesSquare/> Ответить в треде</button>
-          <button v-if="ws.server.discussions !== false && !ws.room?.parentId && !ws.room?.federated && !ws.room?.archived && !ws.room?.readOnly && !locked"
+          <button v-if="!ws.server.readOnly && ws.server.discussions !== false && !ws.room?.parentId && !ws.room?.federated && !ws.room?.archived && !ws.room?.readOnly && !locked"
             :disabled="!ws.online" @click="app.dialog('discussion', '', message.id)"><MessageSquare/> Создать обсуждение</button>
-          <button v-if="message.text" @click="emit('quote', message)"><Quote/> Цитировать</button>
+          <button v-if="message.text && !ws.server.readOnly && !ws.room?.readOnly && !ws.room?.archived" @click="emit('quote', message)"><Quote/> Цитировать</button>
           <button v-if="message.text" @click="copy()"><Copy/> Копировать текст</button>
           <button v-if="!ws.demo" @click="copy(true)"><Link2/> Копировать ссылку</button>
           <button :disabled="!ws.online" @click="flag('star')"><Star/> {{ message.starred ? 'Убрать из сохранённых' : 'Сохранить сообщение' }}</button>
           <button :disabled="!ws.online" @click="flag('pin')"><PinOff v-if="message.pinned"/><Pin v-else/> {{ message.pinned ? 'Открепить' : 'Закрепить' }}</button>
           <button v-if="ws.server.threads && !message.thread" :disabled="!ws.online" @click="flag('follow')"><BellOff v-if="message.following"/><Bell v-else/>{{ message.following ? 'Не следить за тредом' : 'Следить за тредом' }}</button>
           <hr v-if="editable"/>
-          <button v-if="editable && message.text && !(message.encrypted && message.attachments.length)" :disabled="!ws.online" @click="edit"><Pencil/> Изменить</button>
+          <button v-if="editable && !ws.server.readOnly && message.text && !(message.encrypted && message.attachments.length)" :disabled="!ws.online" @click="edit"><Pencil/> Изменить</button>
           <button v-if="editable" class="danger" :disabled="!ws.online" @click="confirming = true"><Trash2/> Удалить</button>
         </Menu>
       </div>

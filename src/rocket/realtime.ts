@@ -33,7 +33,7 @@ const openSocket: OpenSocket = async (url, receive, lost) => {
   })
 }
 
-export function decodeEvent(frame: Json, userId: string, room: string | undefined): StreamEvent | undefined {
+export function decodeEvent(frame: Json, userId: string, room: string | undefined, session?: string): StreamEvent | undefined {
   const fields = object(frame.fields)
   const key = string(fields.eventName)
   const args = array(fields.args)
@@ -55,6 +55,10 @@ export function decodeEvent(frame: Json, userId: string, room: string | undefine
     }
   }
   if (frame.collection === 'stream-notify-user' && scope === userId) {
+    if (type === 'force_logout' && Array.isArray(fields.args)) {
+      if (args[0] == null || args[0] === '' || session && args[0] === session) return { kind: 'session-revoked' }
+      return
+    }
     if (type === 'subscriptions-changed' || type === 'rooms-changed') {
       const row = object(args[1])
       const rid = string(type === 'subscriptions-changed' ? row.rid : row._id)
@@ -83,6 +87,7 @@ export function decodeEvent(frame: Json, userId: string, room: string | undefine
 export function connectStream(server: string, auth: Auth, username: string, emit: Emit, open = openSocket): Stream {
   let stopped = false
   let connected = false
+  let session: string | undefined
   let room: string | undefined
   let connection: Socket | undefined
   let attempt = 0
@@ -97,6 +102,7 @@ export function connectStream(server: string, auth: Auth, username: string, emit
   function close() {
     generation++
     connected = false
+    session = undefined
     clearTimeout(retry)
     clearInterval(monitor)
     roomSubs = []
@@ -149,6 +155,7 @@ export function connectStream(server: string, auth: Auth, username: string, emit
       case 'ping': send({ msg: 'pong', id: frame.id }); break
       case 'failed': disconnected(epoch); break
       case 'connected':
+        session = string(frame.session) || undefined
         send({ msg: 'method', method: 'login', id: 'auth', params: [{ resume: auth.token }] })
         break
       case 'result':
@@ -156,7 +163,7 @@ export function connectStream(server: string, auth: Auth, username: string, emit
         if (frame.error || object(frame.result).id !== auth.userId) { disconnected(epoch, true); return }
         connected = true
         attempt = 0
-        for (const event of ['subscriptions-changed', 'rooms-changed', 'notification']) sub('notify-user', auth.userId + '/' + event)
+        for (const event of ['subscriptions-changed', 'rooms-changed', 'notification', 'force_logout']) sub('notify-user', auth.userId + '/' + event)
         subscribeRoom()
         presenceDelta([...observed], [])
         emit({ kind: 'state', state: 'connected' })
@@ -165,7 +172,7 @@ export function connectStream(server: string, auth: Auth, username: string, emit
       case 'changed': {
         if (!connected) break
         let event: StreamEvent | undefined
-        try { event = decodeEvent(frame, auth.userId, room) } catch { return }
+        try { event = decodeEvent(frame, auth.userId, room, session) } catch { return }
         if (event) emit(event)
         break
       }

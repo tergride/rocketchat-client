@@ -10,6 +10,7 @@ export const pageSize = 50
 const publicKeys = [
   'Site_Name', 'Accounts_ShowFormLogin', 'LDAP_Enable', 'Threads_enabled', 'Discussion_enabled', 'Message_MaxAllowedSize',
   'FileUpload_MaxFileSize', 'Accounts_Default_User_Preferences_alsoSendThreadToChannel',
+  'Cloud_Workspace_AirGapped_Restrictions_Remaining_Days',
   'E2E_Enable', 'E2E_Enabled_Default_PrivateRooms', 'E2E_Force_Encryption_For_Private_Rooms', 'E2E_Enable_Encrypt_Files',
 ]
 const apiGroup = (room: Room) => ({ c: 'channels', p: 'groups', d: 'dm' })[room.type]

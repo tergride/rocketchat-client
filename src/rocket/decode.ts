@@ -38,6 +38,7 @@ export function decodeServer(url: string, info: Json, settings: Json[]): Server 
     build: string(info.fossBuild) || string(object(info.fossBuild).version) || undefined,
     loginForm: options.get('Accounts_ShowFormLogin') !== false,
     ldap: options.get('LDAP_Enable') === true,
+    readOnly: options.get('Cloud_Workspace_AirGapped_Restrictions_Remaining_Days') === 0,
     threadDefault: preference(options.get('Accounts_Default_User_Preferences_alsoSendThreadToChannel')),
     maxMessage: number(options.get('Message_MaxAllowedSize')),
     maxFile: number(options.get('FileUpload_MaxFileSize')),
