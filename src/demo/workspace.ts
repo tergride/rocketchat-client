@@ -1,4 +1,4 @@
-import type { Attachment, Client, Collection, Identity, Message, Outgoing, Presence, Room, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
+import type { Attachment, Client, Collection, Identity, Message, Outgoing, Presence, RelatedKind, Room, RoomCreation, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
 import { inTimeline, newId, offlineSearch, preview } from '../domain/history'
 import { decodeRooms, mediaKind } from '../rocket/decode'
 import { ClientError } from '../rocket/errors'
@@ -223,11 +223,23 @@ export class DemoClient implements Client {
   }
   async join(rid: string) { this.room(rid) }
   async leave(room: Room) { this.roster = this.roster.filter(r => r.id !== room.id) }
-  async create(name: string, privateRoom: boolean) {
+  async create(options: RoomCreation) {
+    const { name } = options
     if (this.roster.some(room => room.name === name)) throw new ClientError('conflict')
     const id = newId()
-    this.addRoom(id, name, privateRoom ? 'p' : 'c', '', { members: 1 })
-    return id
+    const privateRoom = options.kind === 'discussion' ? options.parent.type !== 'c' : options.privateRoom
+    this.addRoom(id, name, privateRoom ? 'p' : 'c', '', {
+      members: 1 + options.usernames.length, teamMain: options.kind === 'team',
+      teamId: options.kind === 'team' ? id : options.kind === 'channel' ? options.teamId : undefined,
+      parentId: options.kind === 'discussion' ? options.parent.id : undefined,
+    })
+    return { id, skipped: 0 }
+  }
+  async related(room: Room, kind: RelatedKind, offset: number) {
+    const rooms = this.roster.filter(row => row.id !== room.id && (kind === 'discussions'
+      ? row.parentId === room.id : row.teamId && row.teamId === room.teamId)).slice(offset)
+      .map(row => ({ id: row.id, title: row.title, encrypted: false, privateRoom: row.type === 'p' }))
+    return { rooms, more: false, count: rooms.length }
   }
   async invite(room: Room) { this.room(room.id).members++ }
   async setStatus(status: Presence, text: string) { Object.assign(this.people[0]!, { status, statusText: text }) }

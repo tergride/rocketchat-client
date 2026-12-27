@@ -19,7 +19,8 @@ export interface Profile {
   room: string
   settings: AccountSettings
 }
-export type Dialog = '' | 'login' | 'settings' | 'accounts' | 'create' | 'directory' | 'status' | 'logout' | 'invite' | 'shortcuts' | 'encryption'
+export type CreationDialog = 'create' | 'team' | 'teamChannel' | 'discussion'
+export type Dialog = '' | 'login' | 'settings' | 'accounts' | CreationDialog | 'directory' | 'status' | 'logout' | 'invite' | 'shortcuts' | 'encryption'
 export type SettingsTab = 'general' | 'notifications' | 'storage' | 'queue' | 'accounts'
 const registry = 'rcclient.accounts.v1'
 const localSettings = 'rcclient.preferences.v1'
@@ -48,7 +49,7 @@ export class ClientApp {
   readonly sessions = shallowReactive(new Map<string, Workspace>())
   readonly ui = reactive({
     selected: '', initializing: true, signingOut: false, trayAvailable: false, dialog: '' as Dialog, tab: 'general' as SettingsTab,
-    target: '', mobileRoom: false, toast: '', showSearch: false, usage: [] as Usage[],
+    target: '', parentMessage: '', mobileRoom: false, toast: '', showSearch: false, usage: [] as Usage[],
     compact: window.matchMedia('(max-width: 760px)').matches,
     cacheVersion: 0,
   })
@@ -298,9 +299,10 @@ export class ClientApp {
     })
   }
 
-  dialog(kind: Dialog, target = '') {
+  dialog(kind: Dialog, target = '', parentMessage = '') {
     this.ui.dialog = kind
     this.ui.target = target
+    this.ui.parentMessage = parentMessage
   }
 
   settings(tab: SettingsTab = 'general') {

@@ -60,7 +60,11 @@ defineExpose({ edit })
 <template>
   <article class="message" :class="{ grouped, editing, system: message.system, dense: app.preferences.dense }" :data-mid="message.id">
     <template v-if="message.system">
-      <span class="system-text"><b>{{ message.author.name }}</b> {{ message.system }}</span><time>{{ timeLabel(message.time) }}</time>
+      <span class="system-text"><b>{{ message.author.name }}</b> {{ message.system }}
+        <button v-if="message.discussionId" class="link" @click="ws.run(() => ws.openRelated(message.discussionId!))">
+          {{ ws.findRoom(message.discussionId) ? 'Открыть' : 'Вступить' }} {{ message.text ? '«' + message.text + '»' : '' }}
+        </button>
+      </span><time>{{ timeLabel(message.time) }}</time>
     </template>
     <template v-else>
       <div class="author">
@@ -113,6 +117,8 @@ defineExpose({ edit })
         <Menu label="Действия с сообщением">
           <template #trigger><Ellipsis /></template>
           <button v-if="threads" @click="ws.openThread(message)"><MessagesSquare/> Ответить в треде</button>
+          <button v-if="ws.server.discussions !== false && !ws.room?.parentId && !ws.room?.federated && !ws.room?.archived && !ws.room?.readOnly && !locked"
+            :disabled="!ws.online" @click="app.dialog('discussion', '', message.id)"><MessageSquare/> Создать обсуждение</button>
           <button v-if="message.text" @click="emit('quote', message)"><Quote/> Цитировать</button>
           <button v-if="message.text" @click="copy()"><Copy/> Копировать текст</button>
           <button v-if="!ws.demo" @click="copy(true)"><Link2/> Копировать ссылку</button>

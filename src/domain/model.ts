@@ -18,6 +18,7 @@ export interface Server {
   maxMessage: number
   maxFile: number
   threads: boolean
+  discussions?: boolean
   encryption?: { enabled: boolean; defaultPrivate: boolean; forcePrivate: boolean; files: boolean }
 }
 
@@ -47,6 +48,9 @@ export interface Room {
   name: string
   title: string
   topic: string
+  teamId?: string
+  teamMain?: boolean
+  parentId?: string
   peer?: string
   peerId?: string
   favorite: boolean
@@ -117,6 +121,7 @@ export interface Message {
   ciphertext?: unknown
   removedFiles?: 'all' | string[]
   system?: string
+  discussionId?: string
   reactions: Reaction[]
   attachments: Attachment[]
   thread?: string
@@ -141,6 +146,24 @@ export interface Directory {
   rooms: { id: string; name: string; title: string; topic?: string }[]
   users: User[]
 }
+
+export type RelatedKind = 'teamRooms' | 'discussions'
+export interface RelatedRoom {
+  id: string
+  title: string
+  privateRoom: boolean
+  encrypted: boolean
+}
+
+export type RoomCreation = {
+  name: string
+  usernames: string[]
+  encrypted: boolean
+} & (
+  | { kind: 'channel'; privateRoom: boolean; teamId?: string }
+  | { kind: 'team'; privateRoom: boolean }
+  | { kind: 'discussion'; parent: Room; messageId?: string }
+)
 
 export interface Draft {
   text: string
@@ -221,9 +244,10 @@ export interface Client {
   files(room: Room, offset: number): Promise<{ files: Attachment[]; count: number; more: boolean }>
   find(query: string): Promise<Directory>
   direct(username: string): Promise<string>
-  join(rid: string): Promise<void>
+  join(rid: string, related?: boolean): Promise<void>
   leave(room: Room): Promise<void>
-  create(name: string, privateRoom: boolean, usernames: string[], encrypted?: boolean): Promise<string>
+  create(options: RoomCreation): Promise<{ id: string; skipped: number }>
+  related(room: Room, kind: RelatedKind, offset: number): Promise<{ rooms: RelatedRoom[]; count: number; more: boolean }>
   invite(room: Room, userId: string): Promise<void>
   setStatus(status: Presence, text: string): Promise<void>
   setPreference(value: ThreadPreference): Promise<void>

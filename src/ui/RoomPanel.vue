@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowLeft, Bell, BellOff, LoaderCircle, Search, UserPlus, X } from '@lucide/vue'
+import { ArrowLeft, Bell, BellOff, Hash, LoaderCircle, LockKeyhole, Plus, Search, UserPlus, X } from '@lucide/vue'
 import { app } from '../app/store'
 import type { Panel, Workspace } from '../app/workspace'
 import { preview } from '../domain/history'
-import type { Attachment, ThreadFilter, User } from '../domain/model'
+import type { Attachment, RelatedRoom, ThreadFilter, User } from '../domain/model'
 import { problem } from '../rocket/errors'
 import { replies, shortTime } from './format'
 import Avatar from './Avatar.vue'
@@ -14,7 +14,7 @@ import ThreadBadge from './ThreadBadge.vue'
 
 const props = defineProps<{ ws: Workspace; panel: Panel }>()
 const { ws, panel } = props
-const titles = { search: 'Поиск в комнате', pinned: 'Закреплённые', starred: 'Сохранённые', threads: 'Треды', files: 'Файлы', members: 'Участники', thread: 'Тред' }
+const titles = { search: 'Поиск в комнате', pinned: 'Закреплённые', starred: 'Сохранённые', threads: 'Треды', files: 'Файлы', members: 'Участники', thread: 'Тред', teamRooms: 'Каналы команды', discussions: 'Обсуждения' }
 const filters: Record<ThreadFilter, string> = { all: 'Все', following: 'Отслеживаемые', unread: 'Непрочитанные' }
 const current = ws.state.current
 const room = computed(() => ws.findRoom(current)!)
@@ -24,6 +24,8 @@ const filter = ref<ThreadFilter>('all')
 const ids = ref<string[]>([])
 const members = ref<User[]>([])
 const files = ref<Attachment[]>([])
+const related = ref<RelatedRoom[]>([])
+const team = computed(() => ws.state.rooms.find(r => r.teamMain && r.teamId === room.value?.teamId))
 const busy = ref(false)
 const more = ref(false)
 const error = ref('')
@@ -43,6 +45,7 @@ async function load(reset = false) {
     ids.value = []
     members.value = []
     files.value = []
+    related.value = []
     more.value = false
     offset = 0
   }
@@ -50,7 +53,19 @@ async function load(reset = false) {
   if (panel === 'search' && !query.value.trim()) { busy.value = false; return }
   busy.value = true
   try {
-    if (panel === 'members') {
+    if (panel === 'discussions' || panel === 'teamRooms') {
+      if (!ws.online) {
+        related.value = ws.state.rooms.filter(item => item.id !== current && (panel === 'discussions'
+          ? item.parentId === current : item.teamId === room.value.teamId && !item.teamMain))
+          .map(item => ({ id: item.id, title: item.title, privateRoom: item.type === 'p', encrypted: item.encrypted }))
+        return
+      }
+      const result = await ws.client.related(room.value, panel, offset)
+      if (stamp !== generation) return
+      related.value.push(...result.rooms)
+      offset += result.count
+      more.value = result.more
+    } else if (panel === 'members') {
       const result = await ws.client.members(room.value, offset)
       if (stamp !== generation) return
       members.value.push(...result)
@@ -115,10 +130,24 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer) })
       <div v-if="panel === 'threads'" class="switches">
         <button v-for="(label, key) of filters" :key="key" :aria-pressed="filter === key" @click="filter = key">{{ label }}</button>
       </div>
-      <p v-if="!ws.online && panel !== 'members'" class="note">Только сообщения на этом устройстве</p>
+      <p v-if="!ws.online && panel !== 'members'" class="note">{{ panel === 'discussions' || panel === 'teamRooms' ? 'Только комнаты на этом устройстве' : 'Только сообщения на этом устройстве' }}</p>
+      <template v-if="panel === 'teamRooms' || panel === 'discussions'">
+        <button v-if="panel === 'teamRooms' && team && team.id !== current" class="person" @click="ws.run(() => ws.navigate(team!.id))">
+          <ArrowLeft class="sm"/> <span class="clip">К команде «{{ team.title }}»</span>
+        </button>
+        <button v-if="!room.archived && (panel === 'teamRooms' || !room.readOnly)" class="btn small new-room"
+          :disabled="!ws.online" @click="app.dialog(panel === 'teamRooms' ? 'teamChannel' : 'discussion')">
+          <Plus class="sm"/> {{ panel === 'teamRooms' ? 'Создать канал команды' : 'Создать обсуждение' }}
+        </button>
+        <button v-for="target in related" :key="target.id" class="person" @click="ws.run(() => ws.openRelated(target.id))">
+          <LockKeyhole v-if="target.privateRoom || target.encrypted" class="sm"/><Hash v-else class="sm"/>
+          <span class="grow clip">{{ target.title }}</span>
+          <span class="help">{{ ws.findRoom(target.id) ? 'Открыть' : 'Вступить' }}</span>
+        </button>
+      </template>
       <div v-if="error" class="note error">{{ error }} <button class="link" @click="load(true)">Повторить</button></div>
       <p v-else-if="panel === 'search' && !query" class="prompt">Поиск только в «{{ room.title }}»</p>
-      <p v-else-if="!items.length && !files.length && !members.length && !busy" class="prompt">{{ query ? 'Совпадений нет' : 'Здесь пока пусто' }}</p>
+      <p v-else-if="!items.length && !files.length && !members.length && !related.length && !busy" class="prompt">{{ query ? 'Совпадений нет' : 'Здесь пока пусто' }}</p>
       <button v-for="person in members" :key="person.id" class="person" :disabled="person.id === ws.user.id" @click="dm(person)">
         <Avatar :ws="ws" :name="person.name" :username="person.username" presence/>
         <span class="grow"><b class="clip">{{ person.name }}</b><span class="help clip">@{{ person.username }}</span></span>
@@ -151,6 +180,7 @@ section { padding: 15px; }
 .excerpt { color: var(--text); overflow-wrap: anywhere; line-height: 1.5; }
 .prompt { text-align: center; font-size: 13px; color: var(--secondary); padding: 28px 4px; overflow-wrap: anywhere; }
 .note,.next { margin-top: 15px; }
+.new-room { width: 100%; margin-bottom: 12px; }
 .switches { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--fill); }
 .switches button { flex: 1; padding: 8px 6px; color: var(--secondary); font-size: 12px; }
 .switches button[aria-pressed=true] { background: var(--canvas); color: var(--accent-text); font-weight: 565; box-shadow: 0 1px 3px #11173412; }

@@ -23,7 +23,9 @@ const groups = computed(() => {
   }).sort((a, b) => alphabetical.value ? a.title.localeCompare(b.title) : b.lastTime - a.lastTime)
   return [
     { id: 'star', title: 'Избранное', rooms: visible.filter(room => room.favorite) },
-    { id: 'channels', title: 'Каналы', rooms: visible.filter(room => room.type !== 'd' && !room.favorite) },
+    { id: 'teams', title: 'Команды', rooms: visible.filter(room => room.teamMain && !room.favorite) },
+    { id: 'channels', title: 'Каналы', rooms: visible.filter(room => room.type !== 'd' && !room.favorite && !room.teamMain && !room.parentId) },
+    { id: 'discussions', title: 'Обсуждения', rooms: visible.filter(room => room.parentId && !room.favorite) },
     { id: 'direct', title: 'Личные сообщения', rooms: visible.filter(room => room.type === 'd' && !room.favorite) },
   ].filter(group => group.rooms.length)
 })
@@ -74,7 +76,8 @@ function open(room: Room) {
               <ChevronRight v-if="folded.has(group.id)" class="sm"/><ChevronDown v-else class="sm"/>
               {{ group.title }}
             </button>
-            <button v-if="group.id !== 'star'" class="icon" :title="group.id === 'channels' ? 'Создать канал' : 'Написать человеку'"
+            <button v-if="group.id === 'teams'" class="icon" title="Создать команду" aria-label="Создать команду" @click="app.dialog('team')"><Plus class="sm"/></button>
+            <button v-else-if="group.id === 'channels' || group.id === 'direct'" class="icon" :title="group.id === 'channels' ? 'Создать канал' : 'Написать человеку'"
               :aria-label="group.id === 'channels' ? 'Создать канал' : 'Написать человеку'" @click="app.dialog(group.id === 'channels' ? 'create' : 'directory')"><Plus class="sm"/></button>
           </div>
           <div v-if="!folded.has(group.id) || query">

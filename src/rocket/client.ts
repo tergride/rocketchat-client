@@ -1,4 +1,4 @@
-import type { Auth, Client, Collection, Directory, Message, Outgoing, Page, Presence, Room, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
+import type { Auth, Client, Collection, Directory, Message, Outgoing, Page, Presence, RelatedKind, Room, RoomCreation, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
 import { array, decodeMe, decodeMessage, decodeMessages, decodeRooms, decodeServer, decodeUser, object, preference, required, rows, string, type Json } from './decode'
 import { ClientError } from './errors'
 import { encryptFile, fileInfo, fileMessage } from './encryption/files'
@@ -8,7 +8,7 @@ import { Transport } from './transport'
 
 export const pageSize = 50
 const publicKeys = [
-  'Site_Name', 'Accounts_ShowFormLogin', 'LDAP_Enable', 'Threads_enabled', 'Message_MaxAllowedSize',
+  'Site_Name', 'Accounts_ShowFormLogin', 'LDAP_Enable', 'Threads_enabled', 'Discussion_enabled', 'Message_MaxAllowedSize',
   'FileUpload_MaxFileSize', 'Accounts_Default_User_Preferences_alsoSendThreadToChannel',
   'E2E_Enable', 'E2E_Enabled_Default_PrivateRooms', 'E2E_Force_Encryption_For_Private_Rooms', 'E2E_Enable_Encrypt_Files',
 ]
@@ -256,23 +256,74 @@ export class RocketClient implements Client {
     return required(room._id || room.rid)
   }
 
-  async join(rid: string) { await this.api.post('channels.join', { roomId: rid }) }
+  async join(rid: string, related = false) {
+    if (related) {
+      try { await this.api.post('rooms.join', { roomId: rid }); return }
+      catch (error) {
+        if (!(error instanceof ClientError) || error.reason !== 'unsupported') throw error
+      }
+    }
+    await this.api.post('channels.join', { roomId: rid })
+  }
 
   async leave(room: Room) {
+    if (room.teamMain && room.teamId) {
+      await this.api.post('teams.leave', { teamId: room.teamId })
+      return
+    }
     await this.api.post(room.type === 'd' ? 'dm.close' : apiGroup(room) + '.leave', { roomId: room.id })
   }
 
-  async create(name: string, privateRoom: boolean, usernames: string[], encrypted?: boolean) {
+  async create(options: RoomCreation) {
+    const { name, usernames: members } = options
     const policy = this.server.encryption
-    const fields = privateRoom && policy?.enabled ? { extraData: {
-      broadcast: false, encrypted: policy.forcePrivate || (encrypted ?? policy.defaultPrivate),
-    } } : {}
-    const data = await this.api.post(privateRoom ? 'groups.create' : 'channels.create', { name, members: usernames, ...fields })
-    return required(object(data.group ?? data.channel)._id)
+    if (options.kind === 'discussion') {
+      const { parent } = options
+      if (parent.parentId || this.server.discussions === false || parent.archived) throw new ClientError('denied')
+      const encrypted = parent.encrypted || parent.type !== 'c' && !!policy?.forcePrivate || options.encrypted
+      if (encrypted && (!policy?.enabled || parent.type === 'c')) throw new ClientError('denied')
+      const data = await this.api.post('rooms.createDiscussion', {
+        prid: parent.id, pmid: options.messageId, t_name: name, users: members, encrypted,
+      })
+      const result = object(data.discussion)
+      return { id: required(result._id || result.rid), skipped: array(result.skippedMembers).length }
+    }
+    const { privateRoom } = options
+    const teamId = options.kind === 'channel' ? options.teamId : undefined
+    const encrypted = privateRoom && (!!policy?.forcePrivate || options.encrypted)
+    if (encrypted && !policy?.enabled) throw new ClientError('denied')
+    const extraData = { broadcast: false, encrypted, teamId }
+    if (options.kind === 'team') {
+      const data = await this.api.post('teams.create', { name, members, type: privateRoom ? 1 : 0, room: { extraData } })
+      return { id: required(object(data.team).roomId), skipped: array(data.skippedMembers).length }
+    }
+    const data = await this.api.post(privateRoom ? 'groups.create' : 'channels.create', {
+      name, members, ...(teamId || privateRoom && policy?.enabled ? { extraData } : {}),
+    })
+    const result = object(data.group ?? data.channel)
+    return { id: required(result._id), skipped: array(data.skippedMembers ?? result.skippedMembers).length }
+  }
+
+  async related(room: Room, kind: RelatedKind, offset: number) {
+    const page = { count: pageSize, offset }
+    const data = kind === 'teamRooms'
+      ? await this.api.get('teams.listRooms', { teamId: required(room.teamId), ...page })
+      : await this.api.get('rooms.getDiscussions', { roomId: room.id, ...page })
+    const entries = rows(kind === 'teamRooms' ? data.rooms : data.discussions)
+    const rooms = entries.filter(row => row._id !== room.id && !row.archived &&
+      (kind === 'teamRooms' ? row.teamId === room.teamId : row.prid === room.id)).map(row => ({
+      id: required(row._id), title: string(row.fname) || required(row.name),
+      privateRoom: row.t === 'p', encrypted: row.encrypted === true,
+    }))
+    return { rooms, count: entries.length, more: more(data, entries.length, offset) }
   }
 
   async invite(room: Room, userId: string) {
     if (room.type === 'd') throw new ClientError('unsupported')
+    if (room.teamMain && room.teamId) {
+      await this.api.post('teams.addMembers', { teamId: room.teamId, members: [{ userId }] })
+      return
+    }
     await this.api.post(apiGroup(room) + '.invite', { roomId: room.id, userId })
   }
 

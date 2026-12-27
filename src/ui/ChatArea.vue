@@ -41,6 +41,12 @@ watch(() => [ws.state.current, ws.state.panel] as const, async ([rid, panel], [b
 const summary = computed(() => {
   const r = room.value
   if (!r) return ''
+  if (r.parentId) return 'Обсуждение · ' + (ws.findRoom(r.parentId)?.title || r.topic || 'Исходная комната')
+  if (r.teamMain) return r.type === 'p' ? 'Закрытая команда' : 'Открытая команда'
+  if (r.teamId) {
+    const team = ws.state.rooms.find(other => other.teamMain && other.teamId === r.teamId)
+    if (team) return 'Команда · ' + team.title
+  }
   if (r.type === 'd') {
     const person = ws.state.profiles.get(r.peer ?? '')
     return person?.statusText || (person?.status ? presenceLabel[person.status] : '@' + (r.peer ?? r.name))
@@ -92,6 +98,9 @@ async function leave() {
             <template #trigger><Ellipsis class="lg"/></template>
             <button @click="toggle('members')"><Users/> Участники</button>
             <button v-if="ws.server.threads" @click="toggle('threads')"><MessagesSquare/> Треды</button>
+            <button v-if="room.teamId" @click="toggle('teamRooms')"><Hash/> Каналы команды</button>
+            <button v-if="room.parentId" @click="ws.run(() => ws.navigate(room!.parentId!))"><ArrowLeft/> Исходная комната</button>
+            <button v-else-if="ws.server.discussions !== false && !room.federated" @click="toggle('discussions')"><MessagesSquare/> Обсуждения</button>
             <button @click="toggle('pinned')"><Pin/> Закреплённые</button>
             <button @click="toggle('starred')"><Star/> Сохранённые</button>
             <button @click="toggle('files')"><Files/> Файлы</button>
@@ -100,12 +109,12 @@ async function leave() {
             <button :disabled="!ws.online" @click="ws.run(() => ws.toggle(room!, 'muted'))"><Bell v-if="room.muted"/><BellOff v-else/> {{ room.muted ? 'Включить уведомления' : 'Без уведомлений' }}</button>
             <button :disabled="!ws.online" @click="ws.read(room, !!room.unread || room.alert)"><CheckCheck v-if="room.unread || room.alert"/><CircleDot v-else/> {{ room.unread || room.alert ? 'Отметить прочитанным' : 'Отметить непрочитанным' }}</button>
             <hr/>
-            <button class="danger" :disabled="!ws.online" @click="leaving = true"><LogOut/> {{ room.type === 'd' ? 'Скрыть диалог' : 'Покинуть комнату' }}</button>
+            <button class="danger" :disabled="!ws.online" @click="leaving = true"><LogOut/> {{ room.type === 'd' ? 'Скрыть диалог' : room.teamMain ? 'Покинуть команду' : 'Покинуть комнату' }}</button>
           </Menu>
         </div>
       </header>
       <Timeline :key="room.id" :ws="ws"/>
-      <DialogFrame v-if="leaving" :title="room.type === 'd' ? 'Скрыть диалог?' : 'Покинуть комнату?'" @close="leaving = false">
+      <DialogFrame v-if="leaving" :title="room.type === 'd' ? 'Скрыть диалог?' : room.teamMain ? 'Покинуть команду?' : 'Покинуть комнату?'" @close="leaving = false">
         <div class="stack">
           <p>«{{ room.title }}» исчезнет из списка комнат. {{ room.type === 'p' ? 'Чтобы вернуться, понадобится новое приглашение.' : '' }}</p>
           <div class="actions">

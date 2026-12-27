@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { Hash, LoaderCircle, Plus, Search, X } from '@lucide/vue'
+import { Hash, LoaderCircle, Plus, Search, Users, X } from '@lucide/vue'
 import { app } from '../app/store'
 import type { Workspace } from '../app/workspace'
 import { problem } from '../rocket/errors'
@@ -77,7 +77,10 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer) })
     <button v-for="room of result.rooms" :key="room.id" class="entry" :disabled="opening" @click="open(undefined, room.id)">
       <Hash/><span class="grow clip">{{ room.title }}</span><span class="help">{{ ws.findRoom(room.id) ? 'Открыть' : 'Вступить' }}</span>
     </button>
-    <button v-if="!invite" class="btn create" @click="app.dialog('create')"><Plus/> Создать канал</button>
+    <div v-if="!invite" class="create">
+      <button class="btn" @click="app.dialog('create')"><Plus/> Создать канал</button>
+      <button class="btn" @click="app.dialog('team')"><Users/> Создать команду</button>
+    </div>
   </div>
 </template>
 
@@ -85,5 +88,5 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer) })
 .directory p { margin-top: 13px; }
 .entry { margin-top: 8px; display: flex; text-align: left; width: 100%; padding: 9px; gap: 12px; justify-content: flex-start; }
 .entry:hover { background: var(--hover); }
-.create { margin-top: 19px; width: 100%; }
+.create { margin-top: 19px; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
 </style>

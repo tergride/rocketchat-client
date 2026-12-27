@@ -1,6 +1,6 @@
 import { reactive, shallowReactive } from 'vue'
 import { draftKey, inTimeline, mirrorReply, offlineSearch } from '../domain/history'
-import type { Client, Collection, Connection, Draft, Identity, Message, Outgoing, Room, Stream, StreamEvent, ThreadFilter, User } from '../domain/model'
+import type { Client, Collection, Connection, Draft, Identity, Message, Outgoing, RelatedKind, Room, Stream, StreamEvent, ThreadFilter, User } from '../domain/model'
 import { Outbox } from '../domain/outbox'
 import type { AccountSettings, Preferences } from '../domain/settings'
 import { ClientError, problem } from '../rocket/errors'
@@ -23,7 +23,7 @@ interface Options {
   storageChanged(): void
 }
 
-export type Panel = Collection | 'thread'
+export type Panel = Collection | RelatedKind | 'thread'
 export class Workspace {
   readonly threadCounts: ThreadCounts
   readonly identity: Identity
@@ -38,7 +38,7 @@ export class Workspace {
     rooms: [] as Room[],
     current: '',
     panel: '' as Panel | '',
-    previousPanel: '' as Collection | '',
+    previousPanel: '' as Collection | RelatedKind | '',
     thread: '',
     threadMore: false,
     threadOffset: 0,
@@ -402,9 +402,20 @@ export class Workspace {
   }
 
   async navigate(rid: string) {
+    if (!this.findRoom(rid) && this.refreshTask) await this.refreshTask
+    if (this.closed) return
     if (!this.findRoom(rid)) await this.refreshRooms(rid)
     if (!this.findRoom(rid)) throw new ClientError('denied', 'Комната недоступна для этого аккаунта.')
     await this.openRoom(rid)
+  }
+
+  async openRelated(rid: string) {
+    const parent = this.state.current
+    if (!this.findRoom(rid)) {
+      if (!this.online) throw new ClientError('offline')
+      await this.client.join(rid, true)
+    }
+    if (!this.closed && parent === this.state.current) await this.navigate(rid)
   }
 
   async openTarget(rid: string, id: string, fromNotice = false) {

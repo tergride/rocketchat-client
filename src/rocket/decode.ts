@@ -42,6 +42,7 @@ export function decodeServer(url: string, info: Json, settings: Json[]): Server 
     maxMessage: number(options.get('Message_MaxAllowedSize')),
     maxFile: number(options.get('FileUpload_MaxFileSize')),
     threads: options.get('Threads_enabled') !== false,
+    discussions: options.get('Discussion_enabled') !== false,
     encryption: {
       enabled: options.get('E2E_Enable') === true,
       defaultPrivate: options.get('E2E_Enabled_Default_PrivateRooms') === true,
@@ -155,6 +156,7 @@ export function decodeMessage(value: unknown, userId: string): Message {
     ciphertext: encrypted ? data.content ?? data.msg : undefined,
     starred: data.starred === true || array(data.starred).some(item => object(item)._id === userId),
     system: type === 'rm' ? 'удалил сообщение' : encrypted ? undefined : notices[type],
+    discussionId: type === 'discussion-created' ? string(data.drid) || undefined : undefined,
     removedFiles: removed, reactions: type === 'rm' ? [] : reactions,
     attachments: encrypted ? [] : availableFiles(data, removed),
     thread: string(data.tmid) || undefined, mirror: data.tshow === true, replies: number(data.tcount),
@@ -189,6 +191,9 @@ export function decodeRooms(rooms: Json[], subs: Json[], user: User): Room[] {
     const writable = roles.some(role => role === 'owner' || role === 'moderator') || strings(room.unmuted).includes(user.username)
     result.push({
       id, type, name, title, peer: type === 'd' ? peer || name : undefined,
+      teamId: string(room.teamId) || string(sub.teamId) || undefined,
+      teamMain: room.teamMain === true || sub.teamMain === true,
+      parentId: string(room.prid) || string(sub.prid) || undefined,
       peerId: type === 'd' && peers.length === 1 ? peers[0] : undefined,
       topic: string(room.topic) || string(room.description) || string(room.announcement),
       encrypted, federated: room.federated === true, favorite: sub.f === true,
