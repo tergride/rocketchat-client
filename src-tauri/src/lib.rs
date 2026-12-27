@@ -3,7 +3,7 @@ mod desktop;
 #[cfg(target_os = "android")]
 mod device;
 mod net;
-#[cfg(windows)]
+#[cfg(desktop)]
 mod session;
 mod uploads;
 mod vault;
@@ -63,7 +63,7 @@ pub fn run() {
         desktop::tray_available,
         #[cfg(desktop)]
         desktop::configure_tray,
-        #[cfg(windows)]
+        #[cfg(desktop)]
         session::session_locked,
         #[cfg(target_os = "android")]
         device::device_status,

@@ -3143,6 +3143,8 @@ dependencies = [
  "dbus",
  "futures-util",
  "keyring",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

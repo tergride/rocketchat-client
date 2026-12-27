@@ -5,11 +5,11 @@ interface DeviceStatus { network: Network; locked: boolean }
 let current: Promise<DeviceStatus> | undefined
 
 export async function desktopLocked() {
-  if (isTauri() && /Windows/i.test(navigator.userAgent)) {
+  if (isTauri() && !android) {
     const locked = await invoke<boolean | null>('session_locked').catch(() => null)
     if (typeof locked === 'boolean') return locked
   }
-  return !document.hasFocus()
+  return document.hidden || !document.hasFocus()
 }
 
 export function deviceStatus() {
