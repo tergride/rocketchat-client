@@ -1,6 +1,7 @@
 import type { Auth, Client, Collection, Directory, HistoryPage, HistoryQuery, Message, Outgoing, Page, Presence, RelatedKind, Room, RoomCreation, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
 import { array, decodeMe, decodeMessage, decodeMessages, decodeRooms, decodeServer, decodeUser, object, preference, required, rows, string, type Json } from './decode'
 import { attachmentMode } from '../domain/history'
+import { sharedMentions } from '../domain/mentions'
 import { ClientError } from './errors'
 import { encryptFile, fileInfo, fileMessage } from './encryption/files'
 import { Keychain } from './encryption/session'
@@ -13,7 +14,7 @@ const publicKeys = [
   'FileUpload_MaxFileSize', 'Accounts_Default_User_Preferences_alsoSendThreadToChannel',
   'Cloud_Workspace_AirGapped_Restrictions_Remaining_Days',
   'E2E_Enable', 'E2E_Enabled_Default_PrivateRooms', 'E2E_Force_Encryption_For_Private_Rooms', 'E2E_Enable_Encrypt_Files',
-  'E2E_Allow_Unencrypted_Messages',
+  'E2E_Allow_Unencrypted_Messages', 'E2E_Enabled_Mentions',
 ]
 const apiGroup = (room: Room) => ({ c: 'channels', p: 'groups', d: 'dm' })[room.type]
 const iso = (value: number) => new Date(value).toISOString()
@@ -161,8 +162,14 @@ export class RocketClient implements Client {
     throw new ClientError('denied', 'Режим шифрования файлов изменился. Отмените отправку и прикрепите файл заново.')
   }
 
+  private mentionFields(text: string, share?: boolean, editing = false) {
+    const targets = share ? sharedMentions(text, this.server.encryption) : undefined
+    if (!targets && !editing) return {}
+    return { e2eMentions: { e2eUserMentions: targets?.users ?? [], e2eChannelMentions: targets?.channels ?? [] } }
+  }
+
   async send(item: Outgoing) {
-    const thread = item.thread ? { tmid: item.thread, tshow: !!item.mirror } : {}
+    const thread = item.thread ? { tmid: item.thread, ...(!item.file && { tshow: !!item.mirror }) } : {}
     if (item.file) {
       const fileId = required(item.file.uploadedId)
       const route = `rooms.mediaConfirm/${segment(item.rid)}/${segment(fileId)}`
@@ -175,7 +182,8 @@ export class RocketClient implements Client {
       return this.message(await this.api.post(route, fields), item.rid)
     }
     const fields = this.encryption.secure(item.rid, !!item.secure)
-      ? { t: 'e2e', e2e: 'pending', content: await this.encryption.seal(item.rid, { msg: item.text }) }
+      ? { t: 'e2e', e2e: 'pending', content: await this.encryption.seal(item.rid, { msg: item.text }),
+          ...this.mentionFields(item.text, item.shareMentions) }
       : { msg: item.text }
     const message = { _id: item.id, rid: item.rid, ...thread, ...fields }
     return this.message(await this.api.post('chat.sendMessage', { message }), item.rid, item.id)
@@ -202,8 +210,10 @@ export class RocketClient implements Client {
 
   asset(path: string, limit: number) { return this.api.asset(path, limit) }
 
-  async edit(rid: string, id: string, text: string, encrypted?: boolean) {
-    const fields = this.encryption.secure(rid, encrypted) ? { content: await this.encryption.seal(rid, { msg: text }) } : { text }
+  async edit(rid: string, id: string, text: string, encrypted?: boolean, shareMentions?: boolean) {
+    const fields = this.encryption.secure(rid, encrypted)
+      ? { content: await this.encryption.seal(rid, { msg: text }), ...this.mentionFields(text, shareMentions, true) }
+      : { text }
     return this.message(await this.api.post('chat.update', { roomId: rid, msgId: id, ...fields }), rid, id)
   }
 

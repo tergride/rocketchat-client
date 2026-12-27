@@ -20,7 +20,14 @@ export interface Server {
   maxFile: number
   threads: boolean
   discussions?: boolean
-  encryption?: { enabled: boolean; defaultPrivate: boolean; forcePrivate: boolean; files: boolean; allowUnencrypted?: boolean }
+  encryption?: {
+    enabled: boolean
+    defaultPrivate: boolean
+    forcePrivate: boolean
+    files: boolean
+    allowUnencrypted?: boolean
+    mentions?: boolean
+  }
 }
 
 export interface User {
@@ -196,6 +203,7 @@ export interface Outgoing {
   mirror?: boolean
   text: string
   secure?: boolean
+  shareMentions?: true
   file?: { name: string; type: string; size: number; uploadedId?: string; url?: string; encryption?: EncryptedFile; withoutE2EE?: true }
   status: Status
   reason?: string
@@ -252,7 +260,7 @@ export interface Client {
   send(item: Outgoing): Promise<Message>
   upload(item: Outgoing, data: Blob, progress: (percent: number) => void, signal: AbortSignal): Promise<string>
   asset(path: string, limit: number): Promise<Blob>
-  edit(rid: string, id: string, text: string, encrypted?: boolean): Promise<Message>
+  edit(rid: string, id: string, text: string, encrypted?: boolean, shareMentions?: boolean): Promise<Message>
   remove(rid: string, id: string): Promise<void>
   react(id: string, code: string, add: boolean): Promise<void>
   flag(id: string, kind: 'star' | 'pin' | 'follow', set: boolean): Promise<void>

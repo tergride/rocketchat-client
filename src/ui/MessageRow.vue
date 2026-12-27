@@ -12,6 +12,7 @@ import RichText from './RichText.vue'
 import AttachmentView from './AttachmentView.vue'
 import DialogFrame from './DialogFrame.vue'
 import Menu from './Menu.vue'
+import MentionHint from './MentionHint.vue'
 import ThreadBadge from './ThreadBadge.vue'
 
 const props = defineProps<{ ws: Workspace; message: Message; grouped?: boolean; thread?: boolean; root?: boolean }>()
@@ -82,6 +83,7 @@ defineExpose({ edit })
         <button v-if="message.thread && !thread" class="thread-label" @click="ws.openThread(message)"><MessagesSquare class="sm"/> Ответ в треде</button>
         <div v-if="locked" class="flex muted"><LockKeyhole class="sm" /> Нет ключа для этого сообщения</div>
         <div v-else-if="editing" class="inline-editor">
+          <MentionHint v-if="message.encrypted" :text="text" :policy="ws.server.encryption" />
           <textarea ref="input" v-model="text" rows="3" class="input" aria-label="Изменить сообщение" @keydown.esc.stop="editing = false"
             @keydown.ctrl.enter.prevent="commit()" />
           <div class="actions">

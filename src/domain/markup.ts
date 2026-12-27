@@ -20,7 +20,7 @@ export interface Span {
 }
 
 // Parse a bounded subset into text nodes. No server string becomes HTML or a component name.
-const inline = /```(?:[\w+-]*\n)?([\s\S]*?)```|`([^`\n]+)`|^> ([^\n]+)|\[([^\]\n]{1,256})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"`]+)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|(?<!\w)_([^_\n]+)_(?!\w)|~([^~\n]+)~|(?<![\p{Letter}\d])(@[\p{Letter}\d_.-]+)|(:[+\w-]{1,40}:)/gmu
+const inline = /```(?:[\w+-]*\n)?([\s\S]*?)```|`([^`\n]+)`|^> ([^\n]+)|\[([^\]\n]{1,256})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"`]+)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|(?<!\w)_([^_\n]+)_(?!\w)|~([^~\n]+)~|(?<![\p{Letter}\d])([@#][\p{Letter}\d_.-]+)|(:[+\w-]{1,40}:)/gmu
 
 export function spans(value: string) {
   const values: Span[] = []

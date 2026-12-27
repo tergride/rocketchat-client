@@ -1,4 +1,5 @@
 import { attachmentMode, canWrite, draftKey, newId } from './history'
+import { sharedMentions } from './mentions'
 import type { Client, Message, Outgoing, Room, Server } from './model'
 import { ClientError, problem } from '../rocket/errors'
 import type { AccountStorage } from '../storage/database'
@@ -54,18 +55,22 @@ export class Outbox {
     const room = this.requireWritable(input.rid)
     const last = this.io.queue.at(-1)?.created ?? 0
     const baseTime = Math.max(last + 1, Date.now())
-    const mode = attachmentMode(room.encrypted, this.io.limits?.().encryption)
+    const policy = this.io.limits?.().encryption
+    const mode = attachmentMode(room.encrypted, policy)
     if (input.files.length && mode === 'blocked') throw new ClientError('denied', 'Сервер запрещает отправку вложений без шифрования.')
     const openFile = room.encrypted && mode === 'plain'
-    // A plaintext media confirmation must never carry an encrypted room's caption.
-    const parts = !input.files.length || openFile && text ? [undefined, ...input.files] : input.files
+    const shareMentions = room.encrypted && !!sharedMentions(text, policy)
+    // mediaConfirm accepts neither tshow nor e2eMentions. Never send a protected caption in the clear.
+    const split = text && (openFile || shareMentions || input.thread && input.mirror)
+    const parts = !input.files.length || split ? [undefined, ...input.files] : input.files
     const entries = parts.map((file, index) => {
       if (file && (!file.size || input.maxFile > 0 && file.size > input.maxFile)) {
         throw new ClientError('large', file.size ? 'Файл превышает лимит сервера.' : 'Нельзя отправить пустой файл.')
       }
       const item: Outgoing = {
         rid: input.rid, id: newId(), created: baseTime + index, text: index === 0 ? text : '',
-        status: 'waiting', attempts: 0, thread: input.thread, mirror: input.mirror, secure: room.encrypted,
+        status: 'waiting', attempts: 0, thread: input.thread, mirror: file && input.thread ? false : input.mirror,
+        secure: room.encrypted, shareMentions: !file && shareMentions || undefined,
         file: file && { name: file.name, size: file.size, type: file.type, withoutE2EE: openFile || undefined },
       }
       return { item, data: file }
@@ -102,9 +107,12 @@ export class Outbox {
   async edit(id: string, text: string) {
     const item = this.io.queue.find(entry => entry.id === id)
     if (!item || item.verify || item.file?.withoutE2EE || item.status === 'sending' || !text.trim() && !item.file) return
-    const changed = { ...item, text: text.trim() }
+    const notify = item.secure && !!sharedMentions(text, this.io.limits?.().encryption)
+    if (item.file && notify) throw new ClientError('denied', 'Отправьте упоминание отдельным сообщением.')
+    const changed: Outgoing = { ...item, text: text.trim(), shareMentions: notify || undefined }
     await this.io.disk?.savePost(changed)
     item.text = changed.text
+    item.shareMentions = changed.shareMentions
   }
 
   async cancel(id: string) {
@@ -207,8 +215,8 @@ export class Outbox {
       let message = item.verify ? await this.verify(item) : undefined
       signal.throwIfAborted()
       if (!message) {
-        // Never send clear bytes in an encrypted room using only cached workspace settings.
-        if (item.file?.withoutE2EE) {
+        // A stored choice can only narrow what the current workspace allows in the clear.
+        if (item.file?.withoutE2EE || item.shareMentions) {
           await this.io.refreshLimits?.()
           signal.throwIfAborted()
           this.requireWritable(item.rid, item.secure)

@@ -6,6 +6,7 @@ import type { Workspace } from '../app/workspace'
 import { timeLabel } from './format'
 import { sizeLabel } from '../domain/settings'
 import Avatar from './Avatar.vue'
+import MentionHint from './MentionHint.vue'
 
 const props = defineProps<{ ws: Workspace; post: Outgoing; compact?: boolean }>()
 const editing = ref(false)
@@ -18,7 +19,10 @@ const status = computed(() => {
   return post.status === 'uncertain' ? 'Неизвестный результат' : 'Не отправлено'
 })
 async function commit() {
-  await props.ws.run(async () => { await props.ws.outbox.edit(props.post.id, value.value); editing.value = false })
+  await props.ws.run(async () => {
+    await props.ws.outbox.edit(props.post.id, value.value)
+    editing.value = false
+  })
 }
 </script>
 
@@ -31,6 +35,7 @@ async function commit() {
         <span class="muted">{{ timeLabel(post.created) }}</span>
       </div>
       <template v-if="editing">
+        <MentionHint v-if="post.secure && !post.file" :text="value" :policy="ws.server.encryption" />
         <textarea v-model="value" class="input" aria-label="Текст в очереди" rows="2"/>
         <div class="actions">
           <button class="btn small" @click="editing = false">Отмена</button>

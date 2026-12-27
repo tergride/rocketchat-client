@@ -1,5 +1,6 @@
 import { reactive, shallowReactive } from 'vue'
 import { draftKey, inTimeline, mirrorReply, offlineSearch } from '../domain/history'
+import { sharedMentions } from '../domain/mentions'
 import type { Client, Collection, Connection, Draft, Identity, Message, Outgoing, RelatedKind, Room, Stream, StreamEvent, ThreadFilter, User } from '../domain/model'
 import { Outbox } from '../domain/outbox'
 import type { AccountSettings, Preferences } from '../domain/settings'
@@ -608,7 +609,10 @@ export class Workspace {
     if (this.server.readOnly) throw new ClientError('denied', 'Рабочее пространство доступно только для чтения.')
     if (!text.trim()) throw new ClientError('invalid', 'Введите текст сообщения.')
     if (message.encrypted && (!message.unlocked || message.attachments.length)) throw new ClientError('denied')
-    this.accept(await this.client.edit(message.rid, message.id, text.trim(), message.encrypted))
+    const share = message.encrypted && !!sharedMentions(text, this.server.encryption)
+    if (share) await this.refreshSettings()
+    if (this.closed || !this.findRoom(message.rid) || this.server.readOnly) throw new ClientError('denied')
+    this.accept(await this.client.edit(message.rid, message.id, text.trim(), message.encrypted, share))
   }
 
   async react(message: Message, code: string) {

@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { AtSign, Bold, Check, Code, Italic, LetterText, LoaderCircle, Mic, Paperclip, Quote, SendHorizontal, Smile, Square, Strikethrough, Trash2, X } from '@lucide/vue'
 import type { Workspace } from '../app/workspace'
 import { app } from '../app/store'
 import { attachmentMode, canWrite, draftKey } from '../domain/history'
-import type { Message } from '../domain/model'
+import type { Message, User } from '../domain/model'
 import { emoji } from '../domain/markup'
 import { sizeLabel } from '../domain/settings'
 import Menu from './Menu.vue'
+import MentionHint from './MentionHint.vue'
 
 const props = defineProps<{ ws: Workspace; thread?: string }>()
 const emit = defineEmits<{ sent: []; editLast: [] }>()
@@ -22,6 +23,10 @@ const picker = ref<HTMLInputElement>()
 const recording = ref(false)
 const seconds = ref(0)
 const mentions = ref<string>()
+const mentionPrefix = ref('@')
+const activeSuggestion = ref(-1)
+const members = shallowRef<User[]>()
+let loadingMembers = false
 let recorder: MediaRecorder | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 let discard = false
@@ -43,9 +48,26 @@ const ready = computed(() => text.value.trim() || files.value.length)
 const possible = computed(() => {
   const pattern = mentions.value?.toLowerCase()
   if (pattern === undefined) return []
-  return [...props.ws.state.profiles.values()].filter(p => p.id !== props.ws.user.id &&
+  if (mentionPrefix.value === '#') {
+    return props.ws.state.rooms.filter(r => r.type === 'c' && (r.name.toLowerCase().includes(pattern)
+      || r.title.toLowerCase().includes(pattern))).slice(0, 5).map(r => ({ id: r.id, name: r.title, username: r.name }))
+  }
+  const people = members.value ?? [...props.ws.state.profiles.values()]
+  return people.filter(p => p.id !== props.ws.user.id &&
     (p.username.toLowerCase().includes(pattern) || p.name.toLowerCase().includes(pattern))).slice(0, 5)
 })
+
+async function suggestMembers() {
+  const current = room.value
+  if (!current || current.type === 'd' || !props.ws.online || members.value || loadingMembers) return
+  loadingMembers = true
+  try {
+    // Never use an E2EE draft as a remote search query.
+    const list = await props.ws.client.members(current, 0)
+    if (!disposed && room.value?.id === current.id) members.value = list
+  } catch (error) { props.ws.error(error, true) }
+  finally { loadingMembers = false }
+}
 
 function resize() {
   const field = input.value
@@ -56,7 +78,11 @@ function resize() {
 function changed() {
   props.ws.updateDraft({ text: text.value, mirror: props.thread ? mirror.value : undefined }, props.thread)
   const before = text.value.slice(0, input.value?.selectionStart ?? 0)
-  mentions.value = before.match(/(?:^|\s)@([\wа-яё.-]*)$/i)?.[1]
+  const match = before.match(/(?:^|[\s>])([@#])([\p{Letter}\p{Number}_.-]*)$/u)
+  mentionPrefix.value = match?.[1] ?? '@'
+  mentions.value = match?.[2]
+  activeSuggestion.value = -1
+  if (mentions.value !== undefined && mentionPrefix.value === '@') void suggestMembers()
   resize()
 }
 async function insert(prefix: string, suffix = '', replacing = 0) {
@@ -111,7 +137,19 @@ async function submit() {
 function keydown(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape' && mentions.value !== undefined) { event.stopPropagation(); mentions.value = undefined; return }
-  if (event.key === 'Tab' && possible.value[0]) { event.preventDefault(); mention(possible.value[0].username); return }
+  if (possible.value.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    event.preventDefault()
+    const size = possible.value.length
+    activeSuggestion.value = event.key === 'ArrowDown' ? (activeSuggestion.value + 1) % size
+      : (activeSuggestion.value < 0 ? size - 1 : (activeSuggestion.value + size - 1) % size)
+    return
+  }
+  const selected = possible.value[Math.max(0, activeSuggestion.value)]
+  if (selected && (event.key === 'Tab' || event.key === 'Enter' && activeSuggestion.value >= 0)) {
+    event.preventDefault()
+    mention(selected.username)
+    return
+  }
   if (event.key === 'ArrowUp' && !text.value && !props.thread) { event.preventDefault(); emit('editLast'); return }
   if ((event.ctrlKey || event.metaKey) && (event.key === 'b' || event.key === 'i')) {
     event.preventDefault()
@@ -123,7 +161,7 @@ function keydown(event: KeyboardEvent) {
     void submit()
   }
 }
-function mention(name: string) { void insert('@' + name + ' ', '', (mentions.value?.length ?? 0) + 1) }
+function mention(name: string) { void insert(mentionPrefix.value + name + ' ', '', (mentions.value?.length ?? 0) + 1) }
 
 function endRecord(cancel = false) {
   discard = cancel
@@ -179,12 +217,14 @@ defineExpose({ quote, addFiles, focus: () => input.value?.focus() })
     <template v-else>
       <div v-if="typing" class="typing">{{ typing }} {{ typing.includes(',') ? 'печатают' : 'печатает' }}…</div>
       <div v-if="possible.length" class="mentions">
-        <button v-for="person in possible" :key="person.id" @click="mention(person.username)">
-          <b class="clip">{{ person.name }}</b><span class="muted">@{{ person.username }}</span>
+        <button v-for="(person, index) in possible" :key="person.id" :class="{ active: index === activeSuggestion }" @click="mention(person.username)">
+          <b class="clip">{{ person.name }}</b><span class="muted clip">{{ mentionPrefix }}{{ person.username }}</span>
         </button>
       </div>
-      <label v-if="thread" class="check mirror">
-        <input v-model="mirror" type="checkbox" @change="changed" /> Также отправить в комнату
+      <MentionHint v-if="room?.encrypted" :text="text" :policy="ws.server.encryption" />
+      <div v-if="thread && files.length" class="typing">Вложения будут видны только в треде.</div>
+      <label v-if="thread && (!files.length || text.trim())" class="check mirror">
+        <input v-model="mirror" type="checkbox" @change="changed" /> {{ files.length ? 'Также отправить текст в комнату' : 'Также отправить в комнату' }}
       </label>
       <div class="write">
         <div v-if="files.length" class="selected scroll">
@@ -247,7 +287,7 @@ defineExpose({ quote, addFiles, focus: () => input.value?.focus() })
 .typing { font-size: 12px; color: var(--secondary); margin-bottom: 5px; }
 .mentions { position: absolute; bottom: 100%; width: min(345px,100%); background: var(--canvas); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: var(--shadow); z-index: 4; }
 .mentions button { display: flex; width: 100%; padding: 10px; text-align: left; justify-content: flex-start; font-size: 13px; }
-.mentions button:hover { background: var(--hover); }
+.mentions button:hover,.mentions button.active { background: var(--hover); }
 .mirror { font-size: 12px; align-items: center; margin-bottom: 9px; }
 .mirror input { margin-top: 0; }
 .attached { display: flex; gap: 6px; align-items: center; margin-top: 5px; font-size: 12px; }
