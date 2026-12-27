@@ -15,6 +15,22 @@ const ws = computed(() => app.active)
 const kind = app.ui.dialog
 const profile = app.target
 const leaving = computed(() => profile && app.sessions.get(profile.identity.key))
+const stored = ref<{ drafts: boolean; posts: boolean }>()
+const checking = ref(false)
+if (kind === 'logout' && profile && !leaving.value) {
+  checking.value = true
+  void app.db.pendingWork(profile.identity.key).then(value => { stored.value = value })
+    .catch(() => undefined).finally(() => { checking.value = false })
+}
+const pending = computed(() => {
+  const session = leaving.value
+  if (!session) return stored.value
+  if (session.demo) return { drafts: false, posts: false }
+  return {
+    drafts: [...session.state.drafts.values()].some(draft => !!draft.text.trim() || !!draft.replyTo),
+    posts: !!session.state.queue.length,
+  }
+})
 const titles = {
   '': '', login: app.target ? 'Войти снова' : 'Добавить аккаунт', settings: 'Настройки', accounts: 'Мои аккаунты',
   invite: 'Пригласить в комнату', directory: 'Новый чат', create: 'Создать канал',
@@ -62,10 +78,15 @@ async function submit() {
     <form v-else class="stack" @submit.prevent="submit">
       <template v-if="kind === 'logout' && profile">
         <p>{{ profile.identity.user.name }} · {{ profile.identity.server.name }}</p>
-        <div v-if="leaving?.state.queue.length" class="note warning">В очереди есть неотправленные сообщения. {{ remove ? 'При удалении данных вы потеряете их.' : 'Отправка продолжится после входа в этот аккаунт.' }}</div>
         <p v-if="leaving?.demo" class="help">Локальный пример будет закрыт. Изменения в демо не сохранятся.</p>
         <template v-else>
           <label class="check"><input v-model="remove" type="checkbox"/> Удалить данные этого аккаунта с устройства</label>
+          <div v-if="checking" class="help" role="status">Проверяем черновики и очередь отправки…</div>
+          <div v-else-if="!pending && remove" class="note warning" role="alert">Не удалось проверить хранилище. При выходе вы потеряете все черновики и неотправленные сообщения этого аккаунта.</div>
+          <div v-else-if="pending?.drafts || pending?.posts" class="note" :class="{ warning: remove }" role="status">
+            <div v-if="pending.drafts">{{ remove ? 'Черновики будут удалены без возможности восстановления.' : 'Черновики сохранятся до следующего входа.' }}</div>
+            <div v-if="pending.posts">{{ remove ? 'Неотправленные сообщения и вложения будут удалены из очереди.' : 'Отправка продолжится после входа в этот аккаунт.' }}</div>
+          </div>
           <label class="check"><input v-model="reset" type="checkbox"/> Сбросить настройки этого аккаунта</label>
           <p class="help">Настройки приложения и файлы, сохранённые вручную, останутся на устройстве.</p>
         </template>
@@ -88,7 +109,7 @@ async function submit() {
       <p v-if="error" class="note error" role="alert">{{ error }}</p>
       <div class="actions">
         <button class="btn" type="button" @click="app.dialog('')">Отмена</button>
-        <button class="btn" :class="kind === 'logout' ? 'negative' : 'primary'" type="submit" :disabled="saving || kind === 'create' && !value.trim()">
+        <button class="btn" :class="kind === 'logout' ? 'negative' : 'primary'" type="submit" :disabled="saving || checking || kind === 'create' && !value.trim()">
           {{ kind === 'logout' ? 'Выйти' : kind === 'create' ? 'Создать' : 'Сохранить' }}
         </button>
       </div>

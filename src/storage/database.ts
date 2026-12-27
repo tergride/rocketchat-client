@@ -96,6 +96,15 @@ export class DeviceStorage {
 
   async usage() { return summarize(await this.entries()) }
 
+  pendingWork(account: string) {
+    return this.serial(async () => {
+      const db = await this.db()
+      const count = (kind: 'draft' | 'post') => db.countFromIndex('meta', 'group', address(account, kind, ''))
+      const [drafts, posts] = await Promise.all([count('draft'), count('post')])
+      return { drafts: !!drafts, posts: !!posts }
+    })
+  }
+
   async group(key: string) { return (await this.db()).getAllFromIndex('meta', 'group', key) }
   async get(id: string) { return (await this.db()).get('body', id) }
 
