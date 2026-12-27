@@ -69,7 +69,7 @@ export class Workspace {
   private lastActivity = new Map<string, number>()
   private lastPresence = 0
   private watched = ''
-  private presenceVersion = 0
+  private pendingPresence?: Set<string>
 
   constructor(private readonly io: Options) {
     this.identity = reactive(io.identity)
@@ -205,22 +205,31 @@ export class Workspace {
   private watchPeople() {
     if (!this.client.presence || !this.online) return
     const ordered = [this.room, ...this.state.rooms].flatMap(room => room?.peerId ? [room.peerId] : [])
-    const ids = [...new Set(ordered)].slice(0, 100)
-    this.stream?.presence?.([this.user.id, ...ids.filter(id => id !== this.user.id)].slice(0, 100))
+    const ids = [...new Set([this.user.id, ...ordered])].slice(0, 100)
+    this.stream?.presence?.(ids)
     const selection = ids.join(',')
-    if (!ids.length || (Date.now() - this.lastPresence < 60000 && this.watched === selection)) return
+    if (Date.now() - this.lastPresence < 60000 && this.watched === selection) return
     this.watched = selection
-    const version = ++this.presenceVersion
+    const pending = new Set(ids)
+    this.pendingPresence = pending
     this.lastPresence = Date.now()
     void this.client.presence(ids).then(users => {
-      if (this.closed || version !== this.presenceVersion) return
+      if (this.closed || pending !== this.pendingPresence) return
       const byId = new Map(users.map(user => [user.id, user]))
+      const current = byId.get(this.user.id)
+      if (current?.status && pending.has(current.id)) {
+        this.user.status = current.status
+        this.user.statusText = current.statusText
+        this.state.profiles.set(this.user.username, this.user)
+      }
       for (const room of this.state.rooms) {
-        if (!room.peerId || !room.peer || !ids.includes(room.peerId)) continue
+        if (!room.peerId || !room.peer || !pending.has(room.peerId)) continue
         const profile = byId.get(room.peerId)
         this.state.profiles.set(room.peer, profile ?? { id: room.peerId, username: room.peer, name: room.title, status: 'offline' })
       }
-    }).catch(() => undefined)
+    }).catch(() => undefined).finally(() => {
+      if (this.pendingPresence === pending) this.pendingPresence = undefined
+    })
   }
 
   refreshRooms(preferred?: string) {
@@ -236,6 +245,9 @@ export class Workspace {
     for (const old of [...this.state.rooms]) if (!existing.has(old.id)) this.revoke(old.id)
     let reopen = false
     for (const room of rooms) {
+      if (room.peer && room.peerId && this.state.profiles.get(room.peer)?.id !== room.peerId) {
+        this.state.profiles.set(room.peer, { id: room.peerId, username: room.peer, name: room.title })
+      }
       const previous = this.findRoom(room.id)
       syncThreadCounts(room, previous, checkedAt)
       if (previous && (room.encrypted !== previous.encrypted || room.keyState !== previous.keyState)) {
@@ -340,6 +352,7 @@ export class Workspace {
         break
       case 'state':
         this.live = event.state === 'connected'
+        if (this.live) this.lastPresence = 0
         if (event.state === 'denied') this.verified = false
         if (this.online) this.state.connection = this.live ? 'live' : 'polling'
         if (this.live || event.state === 'denied') void this.reconnect()
@@ -385,6 +398,8 @@ export class Workspace {
         break
       }
       case 'presence':
+        // A live update supersedes the earlier snapshot for this user only.
+        this.pendingPresence?.delete(event.id)
         if (event.id === this.user.id) {
           this.user.status = event.status
           this.user.statusText = event.text
