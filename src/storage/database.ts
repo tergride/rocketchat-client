@@ -1,6 +1,6 @@
 import { openDB, type DBSchema } from 'idb'
 import { decode64, encode64 } from '../domain/base64'
-import type { Draft, MediaKind, Message, Outgoing, Room } from '../domain/model'
+import type { Draft, HistoryRange, MediaKind, Message, Outgoing, Room } from '../domain/model'
 import type { Preferences } from '../domain/settings'
 import { ClientError } from '../rocket/errors'
 import { checkSpace, eviction, summarize, type EntryKind, type Metadata } from './limits'
@@ -31,7 +31,7 @@ function open(name: string) {
 type Database = Awaited<ReturnType<typeof open>>
 type Write = { meta: Metadata; body: Sealed | Blob }
 type Filter = 'history' | 'media' | MediaKind | 'account'
-export interface ReadingPosition { mid: string; top: number; thread?: string }
+export interface ReadingPosition { mid: string; top: number; thread?: string; range?: HistoryRange }
 export interface RoomSync {
   rid: string
   since: number

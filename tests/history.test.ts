@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Feeds } from '../src/app/history'
-import type { Client, Page } from '../src/domain/model'
+import type { Client, HistoryPage, Page } from '../src/domain/model'
 import { message, room } from './fixtures'
 
-function setup(client: Pick<Client, 'changes' | 'history' | 'serverTime'>) {
+function setup(client: Pick<Client, 'changes' | 'history' | 'historyContext' | 'serverTime'>) {
   const active = room()
   const feeds = new Feeds({
     client, current: () => active.id, rooms: () => [active], online: () => true,
@@ -108,6 +108,37 @@ describe('room history synchronization', () => {
     expect(feeds.position(active.id, 'root')?.mid).toBe('reply')
     feeds.reset(active.id)
     expect(feeds.position(active.id, 'root')).toBeUndefined()
+  })
+
+  it('extends an unread window in both directions without changing the live history cursor', async () => {
+    const historyContext = vi.fn<NonNullable<Client['historyContext']>>()
+      .mockResolvedValueOnce({ messages: [message('first', { time: 510 }), message('before', { time: 490 })], previous: 'p', next: 'n' })
+      .mockResolvedValueOnce({ messages: [message('another-room', { time: 50, rid: 'private' }), message('old', { time: 270 })], next: 'unused' })
+      .mockResolvedValueOnce({ messages: [message('later', { time: 750 })], next: 'n2', previous: 'unused' })
+      .mockResolvedValueOnce({ messages: [message('later', { time: 750 })], next: 'n2' })
+    const { feeds, active } = setup({
+      historyContext, history: async () => ({ messages: [message('tail')], more: true }), changes: vi.fn(),
+    })
+    await feeds.refresh(active.id)
+    const around = await feeds.context(active.id, { lastSeen: 500 })
+    expect(around).toEqual({ from: 490, to: 510, unreadSince: 500, previous: 'p', next: 'n' })
+    const previous = await feeds.context(active.id, { previous: 'p' }, around)
+    const next = await feeds.context(active.id, { next: 'n' }, previous)
+    expect(next).toEqual({ from: 270, to: 750, unreadSince: 500, previous: undefined, next: 'n2' })
+    await expect(feeds.context(active.id, { next: 'n2' }, next)).rejects.toMatchObject({ reason: 'invalid' })
+    expect(feeds.get(active.id).map(m => m.id)).toEqual(['old', 'before', 'first', 'later', 'tail'])
+    expect(feeds.sync.get(active.id)).toMatchObject({ oldest: 1000, more: true })
+  })
+
+  it('ignores a pending jump to a search hit after revocation', async () => {
+    let finish!: (page: HistoryPage) => void
+    const request = new Promise<HistoryPage>(resolve => { finish = resolve })
+    const { feeds, active } = setup({ history: vi.fn(), changes: vi.fn(), historyContext: () => request })
+    const pending = feeds.context(active.id, { aroundId: 'target' })
+    feeds.reset(active.id)
+    finish({ messages: [message('target')] })
+    expect(await pending).toBeUndefined()
+    expect(feeds.get(active.id)).toEqual([])
   })
 
   it('does not reinsert a deleted message when a history request finishes late', async () => {

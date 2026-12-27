@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowDown, CloudOff, Hash, LoaderCircle, LockKeyhole, RefreshCw, UploadCloud } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { ArrowDown, ArrowUp, CloudOff, Hash, LoaderCircle, LockKeyhole, RefreshCw, UploadCloud } from '@lucide/vue'
 import type { Message } from '../domain/model'
 import { inTimeline } from '../domain/history'
 import { threadCount } from '../domain/threads'
@@ -23,7 +23,19 @@ const { ws, thread } = props
 const rid = ws.state.current
 const room = computed(() => ws.findRoom(rid))
 const locked = computed(() => room.value?.encrypted && room.value.keyState !== 'ready')
-const messages = computed(() => ws.feeds.get(rid).filter(m => thread ? m.thread === thread : inTimeline(m)))
+const sync = computed(() => ws.feeds.sync.get(rid))
+const range = shallowRef(ws.feeds.position(rid, thread)?.range)
+const isolated = ref('')
+const messages = computed(() => {
+  const view = range.value
+  const cursor = sync.value
+  return ws.feeds.get(rid).filter(m => {
+    if (thread) return m.thread === thread
+    if (!inTimeline(m)) return false
+    if (view) return m.time >= view.from && (!view.next || m.time <= view.to)
+    return !ws.online || !cursor?.more || !cursor.oldest || m.time >= cursor.oldest || m.id === isolated.value
+  })
+})
 const capacity = 130
 const firstId = ref('')
 const start = computed(() => {
@@ -31,13 +43,32 @@ const start = computed(() => {
   return pos >= 0 ? pos : Math.max(0, messages.value.length - capacity)
 })
 const rendered = computed(() => messages.value.slice(start.value, start.value + capacity))
-const newer = computed(() => start.value + capacity < messages.value.length)
+const localNewer = computed(() => start.value + capacity < messages.value.length)
+const newer = computed(() => localNewer.value || !!range.value?.next)
 const pending = computed(() => ws.state.queue.filter(item => item.rid === rid && (thread ? item.thread === thread : !item.thread || item.mirror)))
-const loading = computed(() => thread ? ws.state.threadLoading : ws.feeds.loading.has(rid))
+const seeking = ref(false)
+const loading = computed(() => seeking.value || (thread ? ws.state.threadLoading : ws.feeds.loading.has(rid)))
 const localMore = computed(() => start.value > 0)
-const more = computed(() => localMore.value || ws.online && (thread ? ws.state.threadMore : ws.feeds.sync.get(rid)?.more))
-const unseen = ref(thread && room.value ? threadCount(room.value, thread)?.since ?? 0 : room.value?.unread && room.value.lastRead ? room.value.lastRead : 0)
-const firstUnread = computed(() => unseen.value && messages.value.find(m => m.time > unseen.value && m.author.id !== ws.user.id)?.id)
+const canLoadOlder = computed(() => thread ? ws.state.threadMore : range.value ? !!range.value.previous : sync.value?.more)
+const more = computed(() => localMore.value || ws.online && canLoadOlder.value)
+const unreadSince = computed(() => {
+  const current = room.value
+  if (!current) return 0
+  if (thread) return threadCount(current, thread)?.since ?? 0
+  return current.unread || current.mentions || current.alert ? current.lastRead : 0
+})
+const unseen = ref(unreadSince.value)
+const visited = ref(false)
+const boundaryMissing = computed(() => {
+  if (range.value?.unreadSince === unseen.value) return false
+  if (range.value?.next && range.value.to <= unseen.value) return true
+  const oldest = thread ? ws.state.threadOldest : range.value?.from ?? sync.value?.oldest
+  return !!canLoadOlder.value && !!oldest && oldest > unseen.value
+})
+const firstUnread = computed(() => unseen.value && !boundaryMissing.value &&
+  messages.value.find(m => m.time > unseen.value && !m.system && m.author.id !== ws.user.id)?.id)
+const offerUnread = computed(() => !!unreadSince.value && !visited.value && !locked.value &&
+  (!!firstUnread.value || boundaryMissing.value && ws.online))
 let observer: ResizeObserver | undefined
 let initialized = false
 let scrolling = false
@@ -64,8 +95,13 @@ function markRead() {
   reader = setTimeout(() => {
     const current = room.value
     if (!current || app.active !== ws || ws.state.current !== rid || document.hidden || !document.hasFocus()
-      || !bottom.value || !initialized || loading.value || !ws.online || app.ui.dialog || locked.value
+      || !bottom.value || !initialized || loading.value || !ws.online || app.ui.dialog || locked.value || scrolling
       || app.ui.compact && (!app.ui.mobileRoom || !thread && ws.state.panel) || !messages.value.length) return
+    if (offerUnread.value && !userMoved) {
+      const first = firstUnread.value
+      const target = first && rows.get(first)?.$el as HTMLElement | undefined
+      if (!target || !scroller.value || target.getBoundingClientRect().top < scroller.value.getBoundingClientRect().top) return
+    }
     if (thread) { void ws.readThread(thread); return }
     if (current.unread || current.alert || current.mentions) void ws.read(current, true)
   }, 450)
@@ -98,11 +134,14 @@ function remember() {
   const first = firstVisible()
   if (!first) return
   if (!firstId.value && rendered.value.length === capacity) firstId.value = rendered.value[0]!.id
-  ws.feeds.remember(rid, thread, first)
+  ws.feeds.remember(rid, thread, { ...first, range: range.value })
 }
 
-function toBottom() {
+function toBottom(explicit = false) {
+  if (explicit) visited.value = true
   firstId.value = ''
+  range.value = undefined
+  isolated.value = ''
   ws.feeds.remember(rid, thread)
   bottom.value = true
   userMoved = false
@@ -122,7 +161,7 @@ function include(pos: number) {
 function restore() {
   const el = scroller.value
   const saved = ws.feeds.position(rid, thread)
-  if (!el || scrolling) return
+  if (!el || scrolling || seeking.value) return
   if (saved) {
     const target = rows.get(saved.mid)?.$el as HTMLElement | undefined
     if (target) {
@@ -150,7 +189,16 @@ async function shift(direction: 'older' | 'newer') {
   const first = rendered.value[0]?.id
   scrolling = true
   try {
-    if (direction === 'older' && !localMore.value) {
+    const view = range.value
+    if (view && (direction === 'older' ? !localMore.value : !localNewer.value)) {
+      const query = direction === 'older' && view.previous ? { previous: view.previous }
+        : direction === 'newer' && view.next ? { next: view.next } : undefined
+      if (!query) return
+      seeking.value = true
+      const extended = await ws.run(() => ws.feeds.context(rid, query, view))
+      if (!extended || !scroller.value || range.value !== view) return
+      range.value = extended
+    } else if (direction === 'older' && !localMore.value) {
       if (thread) await ws.moreThread()
       else await ws.run(() => ws.feeds.older(room.value!))
     }
@@ -161,23 +209,70 @@ async function shift(direction: 'older' | 'newer') {
     const target = anchor && rows.get(anchor.mid)?.$el as HTMLElement | undefined
     if (anchor && target) el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.top
     userMoved = true
-  } finally { scrolling = false }
+  } finally { scrolling = false; seeking.value = false }
   remember()
 }
-async function showMessage(id: string) {
-  if (!thread && ws.state.thread) return
+async function reveal(id: string) {
   const pos = messages.value.findIndex(m => m.id === id)
-  if (pos < 0) return
+  if (pos < 0) return false
+  bottom.value = false
   include(pos)
   await nextTick()
   const target = rows.get(id)?.$el as HTMLElement | undefined
-  if (!target) return
+  if (!target) return false
   target.scrollIntoView({ block: 'center' })
   userMoved = true
   focused.value = id
   clearTimeout(flashTimer)
   flashTimer = setTimeout(() => { focused.value = '' }, 2000)
-  ws.state.jumpTo = ''
+  return true
+}
+
+async function showMessage(id: string) {
+  if (seeking.value || scrolling || !thread && ws.state.thread || !scroller.value) return
+  const message = ws.feeds.get(rid).find(m => m.id === id)
+  if (!message || !(thread ? message.thread === thread : inTimeline(message))) return
+  seeking.value = true
+  try {
+    if (!thread && !messages.value.some(m => m.id === id)) {
+      const view = await ws.feeds.context(rid, { aroundId: id })
+      if (!scroller.value || ws.state.jumpTo !== id) return
+      range.value = view
+      isolated.value = view ? '' : id
+    }
+    await reveal(id)
+  } catch (error) { ws.error(error) }
+  finally {
+    if (scroller.value && ws.state.jumpTo === id) ws.state.jumpTo = ''
+    seeking.value = false
+  }
+  remember()
+}
+
+async function goToUnread() {
+  if (loading.value || scrolling || !room.value) return
+  seeking.value = true
+  try {
+    if (boundaryMissing.value && !thread) {
+      const view = await ws.feeds.context(rid, { lastSeen: unseen.value })
+      if (!scroller.value) return
+      range.value = view
+    }
+    // Older servers and thread APIs have no cursor around the unread boundary.
+    for (let page = 0; boundaryMissing.value && page < 5; page++) {
+      if (!ws.online || !scroller.value || !room.value || ws.state.current !== rid) return
+      const before = thread ? ws.state.threadOffset : sync.value
+      if (thread) await ws.moreThread()
+      else await ws.run(() => ws.feeds.older(room.value!))
+      if (before === (thread ? ws.state.threadOffset : sync.value)) return
+    }
+    if (!scroller.value) return
+    const id = firstUnread.value
+    if (id) visited.value = await reveal(id)
+    else if (boundaryMissing.value) app.notice('Загрузили часть истории. Нажмите ещё раз, чтобы продолжить.')
+    else app.notice('Первое непрочитанное сообщение больше недоступно.')
+  } catch (error) { ws.error(error) }
+  finally { seeking.value = false }
   remember()
 }
 
@@ -198,6 +293,13 @@ watch(() => [messages.value.at(-1)?.id, pending.value.length, loading.value, ws.
   markRead()
 })
 watch(() => ws.state.jumpTo, id => { if (id) void showMessage(id) })
+watch(unreadSince, next => {
+  if (next && next !== unseen.value && (!initialized || !bottom.value || !ws.online || loading.value || document.hidden || !document.hasFocus())) {
+    unseen.value = next
+    visited.value = false
+  }
+  if (next) markRead()
+})
 watch(() => room.value?.unread, (next, prev) => { if ((next ?? 0) > (prev ?? 0) && document.hasFocus()) markRead() })
 watch(() => [app.ui.dialog, ws.state.panel, thread && room.value?.threadUnread.includes(thread)], markRead)
 
@@ -238,6 +340,10 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
       <button class="link" @click="ws.reconnect()">Повторить</button>
     </div>
     <div v-else-if="ws.feeds.stale.has(rid)" class="banner">История не сверена <button class="link" @click="ws.feeds.refresh(rid)"><RefreshCw class="sm"/> Обновить</button></div>
+    <div v-if="offerUnread" class="unread-actions">
+      <button class="link" :disabled="loading" @click="goToUnread"><LoaderCircle v-if="seeking" class="spinner sm"/><ArrowUp v-else class="sm"/> К первому непрочитанному</button>
+      <button class="link" :disabled="loading" @click="toBottom(true)">К последним</button>
+    </div>
     <div class="timeline-wrap grow">
       <div ref="scroller" class="timeline scroll" role="log" :aria-label="thread ? 'Ответы' : 'Лента сообщений'" @scroll.passive="remember"
         @wheel.passive="userMoved = true" @pointerdown="userMoved = true" @touchstart.passive="userMoved = true" @keydown="userMoved = true">
@@ -274,15 +380,15 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
             <MessageRow :ref="component => bindRow(message, component)" :ws="ws" :message="message" :thread="!!thread"
               :grouped="grouped(message, rendered[index - 1])" :class="{ focused: message.id === focused }" @quote="quote"/>
           </template>
-          <div v-if="newer" class="history-control">
+          <div v-if="localNewer || ws.online && range?.next" class="history-control">
             <button class="link" :disabled="loading" @click="shift('newer')">Показать следующие</button>
           </div>
           <QueueItem v-for="post of newer ? [] : pending" :key="post.id" :ws="ws" :post="post"/>
         </div>
       </div>
-      <button v-if="!bottom" class="down icon" aria-label="К последним сообщениям" @click="toBottom"><ArrowDown/></button>
+      <button v-if="!bottom" class="down icon" aria-label="К последним сообщениям" :disabled="seeking" @click="toBottom(true)"><ArrowDown/></button>
     </div>
-    <Composer ref="composer" :ws="ws" :thread="thread" @sent="nextTick(toBottom)" @edit-last="editLast" />
+    <Composer ref="composer" :ws="ws" :thread="thread" @sent="nextTick(() => toBottom(true))" @edit-last="editLast" />
   </div>
 </template>
 
@@ -296,6 +402,9 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
 .separator { display: flex; align-items: center; gap: 14px; padding: 12px var(--gutter) 3px; min-height: 29px; font-size: 12px; color: var(--secondary); font-weight: 525; }
 .separator::before,.separator::after { content: ''; height: 1px; min-width: 0; flex: 1; background: var(--line); }
 .separator.unread { color: var(--accent-text); }
+.unread-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px 10px;
+  padding: 8px var(--gutter); background: var(--accent-bg); font-size: 12px; }
+.unread-actions button { min-height: 24px; }
 .unread::before,.unread::after { background: var(--accent-line); }
 .banner { font-size: 12px; display: flex; padding: 8px 13px; align-items: center; justify-content: center; gap: 8px; background: var(--warn-bg); color: var(--warn); flex-wrap: wrap; }
 .down { z-index: 3; position: absolute; right: var(--gutter); bottom: 8px; background: var(--canvas); border: 1px solid var(--line); box-shadow: var(--shadow);

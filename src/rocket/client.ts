@@ -1,4 +1,4 @@
-import type { Auth, Client, Collection, Directory, Message, Outgoing, Page, Presence, RelatedKind, Room, RoomCreation, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
+import type { Auth, Client, Collection, Directory, HistoryPage, HistoryQuery, Message, Outgoing, Page, Presence, RelatedKind, Room, RoomCreation, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
 import { array, decodeMe, decodeMessage, decodeMessages, decodeRooms, decodeServer, decodeUser, object, preference, required, rows, string, type Json } from './decode'
 import { attachmentMode } from '../domain/history'
 import { ClientError } from './errors'
@@ -108,6 +108,29 @@ export class RocketClient implements Client {
     })
     const messages = await this.messages(data.messages, room.id)
     return { messages, more: more(data, messages.length, offset) }
+  }
+
+  async historyContext(rid: string, query: HistoryQuery): Promise<HistoryPage | undefined> {
+    if (Number.parseInt(this.server.version, 10) < 9) return
+    const params = { roomId: rid, count: pageSize, showThreadMessages: false }
+    try {
+      const target = 'lastSeen' in query ? { lastSeen: iso(query.lastSeen) } : query
+      let data = await this.api.get('rooms.history', { ...params, ...target })
+      if ('lastSeen' in query && data.firstUnread) {
+        const first = object(data.firstUnread)
+        if (first.rid !== rid) throw new ClientError('invalid')
+        data = await this.api.get('rooms.history', { ...params, aroundId: required(first._id) })
+      }
+      const cursor = object(data.cursor)
+      return {
+        messages: await this.messages(data.messages, rid),
+        previous: cursor.previous === null ? undefined : required(cursor.previous),
+        next: cursor.next === null ? undefined : required(cursor.next),
+      }
+    } catch (error) {
+      if (error instanceof ClientError && error.reason === 'unsupported') return
+      throw error
+    }
   }
 
   async changes(rid: string, since: number) {

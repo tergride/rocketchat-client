@@ -42,6 +42,7 @@ export class Workspace {
     thread: '',
     threadMore: false,
     threadOffset: 0,
+    threadOldest: 0,
     threadLoading: false,
     threadReady: false,
     jumpTo: '',
@@ -465,6 +466,7 @@ export class Workspace {
     this.state.previousPanel = ''
     this.state.thread = ''
     this.state.threadOffset = 0
+    this.state.threadOldest = 0
     this.state.threadMore = false
     this.state.threadLoading = false
     this.state.threadReady = false
@@ -516,6 +518,7 @@ export class Workspace {
       if (this.state.thread !== thread || this.state.current !== current || this.closed) return
       if (data.messages.some(message => message.rid !== current || message.thread !== thread)) throw new ClientError('invalid')
       this.state.threadOffset += data.messages.length
+      if (data.messages.length) this.state.threadOldest = Math.min(...data.messages.map(m => m.time))
       this.state.threadMore = data.more
       await this.feeds.apply(current, { updated: data.messages, deleted: [] })
       if (this.state.thread === thread && this.state.current === current) this.state.threadReady = true

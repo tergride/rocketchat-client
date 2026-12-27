@@ -1,12 +1,12 @@
 import { shallowReactive } from 'vue'
 import { inTimeline, preview, reconcile, syncOrder } from '../domain/history'
-import type { Changes, Client, Message, Room } from '../domain/model'
+import type { Changes, Client, HistoryQuery, HistoryRange, Message, Room } from '../domain/model'
 import type { AccountStorage, ReadingPosition, RoomSync } from '../storage/database'
 import { ClientError, problem } from '../rocket/errors'
 
 interface FeedOptions {
   disk?: AccountStorage
-  client: Pick<Client, 'changes' | 'history' | 'serverTime'>
+  client: Pick<Client, 'changes' | 'history' | 'historyContext' | 'serverTime'>
   current(): string
   rooms(): Room[]
   received(message: Message): void
@@ -57,7 +57,7 @@ export class Feeds {
   remember(rid: string, thread?: string, value?: ReadingPosition) {
     if (this.stopped || !this.messages.has(rid)) return
     const existing = this.position(rid, thread)
-    if (value?.mid === existing?.mid && value?.top === existing?.top) return
+    if (value?.mid === existing?.mid && value?.top === existing?.top && value?.range === existing?.range) return
     const cursor = this.cursor(rid)
     const positions = (cursor.positions ?? []).filter(entry => entry.thread !== thread)
     if (value) positions.push({ ...value, thread })
@@ -205,6 +205,27 @@ export class Feeds {
         } catch (fallback) { this.io.error(problem(fallback), rid !== this.io.current()) }
       } else this.io.error(failure, rid !== this.io.current())
     }
+  }
+
+  async context(rid: string, query: HistoryQuery, current?: HistoryRange): Promise<HistoryRange | undefined> {
+    const epoch = this.generation.get(rid) ?? 0
+    if (!this.io.online() || !this.allowed(rid, epoch)) return
+    const page = await this.io.client.historyContext?.(rid, query)
+    if (!page || !this.allowed(rid, epoch)) return
+    const entries = page.messages.filter(m => m.rid === rid && inTimeline(m))
+    if (!entries.length && !current) return
+    // Keep an isolated reading window separate from the checkpoint of the live tail.
+    const previous = current && 'next' in query ? current.previous : page.previous
+    const next = current && 'previous' in query ? current.next : page.next
+    const times = entries.map(m => m.time)
+    const from = Math.min(current?.from ?? Infinity, ...times)
+    const to = Math.max(current?.to ?? -Infinity, ...times)
+    if ('aroundId' in query && !entries.some(m => m.id === query.aroundId)) throw new ClientError('missing')
+    if (current && ('previous' in query && previous && from >= current.from ||
+      'next' in query && next && to <= current.to)) throw new ClientError('invalid')
+    await this.apply(rid, { updated: entries, deleted: [] })
+    const unreadSince = 'lastSeen' in query ? query.lastSeen : current?.unreadSince
+    if (this.allowed(rid, epoch)) return { from, to, previous, next, unreadSince }
   }
 
   async older(room: Room) {

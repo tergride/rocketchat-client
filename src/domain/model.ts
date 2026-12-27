@@ -138,6 +138,22 @@ export interface Page {
   more: boolean
 }
 
+export type HistoryQuery = { lastSeen: number } | { aroundId: string } | { previous: string } | { next: string }
+
+export interface HistoryRange {
+  from: number
+  to: number
+  unreadSince?: number
+  previous?: string
+  next?: string
+}
+
+export interface HistoryPage {
+  messages: Message[]
+  previous?: string
+  next?: string
+}
+
 export interface Changes {
   updated: Message[]
   deleted: string[]
@@ -230,6 +246,7 @@ export interface Client {
   settings?(): Promise<Server>
   rooms(): Promise<Room[]>
   history(room: Room, before?: number, offset?: number): Promise<Page>
+  historyContext?(rid: string, query: HistoryQuery): Promise<HistoryPage | undefined>
   changes(rid: string, since: number): Promise<Changes>
   get(id: string): Promise<Message>
   send(item: Outgoing): Promise<Message>
