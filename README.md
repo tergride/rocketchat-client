@@ -7,7 +7,7 @@ The app has its own interface and connects to Rocket.Chat 9.1.x and
 [Rocket.Chat FOSS](https://github.com/tergride/rocketchat-foss) through the standard Rocket.Chat API.
 Compatibility with Rocket.Chat 8.x has only been checked against its source code.
 
-[Get started](#get-started) · [Sign in and choose a language](#sign-in-and-choose-a-language) · [End-to-end encryption](#end-to-end-encryption) · [Build and test](#build-and-test) · [Android](#android)
+[Get started](#get-started) · [Sign in and choose a language](#sign-in-and-choose-a-language) · [End-to-end encryption](#end-to-end-encryption) · [Build and test](#build-and-test) · [Android](#android) · [License](#license)
 
 ## Get started
 
@@ -101,3 +101,12 @@ This generates the Android project and app icons from `public/mark.svg`.
 Run `npm run android` to launch the app on a device or `npm run build:android:debug` to build a debug APK.
 To distribute a release built with `npm run build:android`, configure
 [Android signing](https://v2.tauri.app/distribute/sign/android/).
+
+## License
+
+© 2026 Tergride.
+
+Rocket.Chat Client is licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
+Third-party libraries, fonts, and other assets retain their respective licenses.
+See [third-party notices](THIRD_PARTY_NOTICES.txt) for license texts, credits, and source links.
+Both license files are included in the application packages.

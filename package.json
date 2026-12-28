@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Independent desktop and Android client for Rocket.Chat",
   "author": "Tergride",
+  "license": "GPL-3.0-only",
   "homepage": "https://github.com/tergride/rocketchat-client",
   "repository": "github:tergride/rocketchat-client",
   "type": "module",

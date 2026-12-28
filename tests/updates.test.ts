@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { reactive } from 'vue'
+import { version } from '../package.json'
 import { applicationUpdates } from '../src/app/updates'
 import { defaults } from '../src/domain/settings'
 import { preferences } from '../src/storage/preferences'
@@ -10,6 +11,16 @@ vi.mock('../src/platform/updates', () => ({
   updates: { current: async () => '1.0.0', check: vi.fn(), install: vi.fn(), release: vi.fn() },
 }))
 afterEach(() => { vi.resetAllMocks(); vi.useRealTimers() })
+
+test('shows the bundled version until the native app reports its version', async () => {
+  const controller = applicationUpdates(reactive(preferences({ autoUpdates: false })), vi.fn())
+  expect(controller.state.current).toBe(version)
+  const stop = controller.start()
+  try {
+    await Promise.resolve()
+    expect(controller.state.current).toBe('1.0.0')
+  } finally { stop?.() }
+})
 
 test('changing channels invalidates stale results and a check never installs', async () => {
   const prefs = reactive(defaults())

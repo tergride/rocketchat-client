@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
+import { useClient } from '@/ui/composables/useClient'
 import LanguageSelect from '../settings/LanguageSelect.vue'
 import LoginForm from './LoginForm.vue'
 import OrbitArt from './OrbitArt.vue'
+
+const { state } = useClient().updates
 </script>
 
 <template>
@@ -10,7 +13,7 @@ import OrbitArt from './OrbitArt.vue'
     <section>
       <header><img src="/mark.svg" alt="" width="34" height="34" /> Rocket.Chat Client</header>
       <div class="box"><LoginForm standalone /></div>
-      <footer><span>{{ t('common.version', { version: '0.1.0' }) }}</span><LanguageSelect/></footer>
+      <footer><span>{{ t('common.version', { version: state.current }) }}</span><LanguageSelect/></footer>
     </section>
     <aside><OrbitArt /></aside>
   </main>

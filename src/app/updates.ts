@@ -3,10 +3,12 @@ import type { Preferences } from '../domain/settings'
 import { updates, type Offer } from '../platform/updates'
 import { isTauri } from '../platform/device'
 
+declare const __APP_VERSION__: string
+
 type Status = 'idle' | 'checking' | 'current' | 'available' | 'installing' | 'failed' | 'installFailed'
 
 export function applicationUpdates(prefs: Preferences, announce: () => void) {
-  const state = reactive({ current: '', status: 'idle' as Status, offer: null as Offer | null })
+  const state = reactive({ current: __APP_VERSION__, status: 'idle' as Status, offer: null as Offer | null })
   let generation = 0
 
   async function check() {

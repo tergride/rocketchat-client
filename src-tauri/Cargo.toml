@@ -3,6 +3,7 @@ name = "rocketchat-client"
 version = "0.1.0"
 description = "Independent desktop and Android client for Rocket.Chat"
 authors = ["Tergride"]
+license = "GPL-3.0-only"
 homepage = "https://github.com/tergride/rocketchat-client"
 repository = "https://github.com/tergride/rocketchat-client"
 edition = "2021"
