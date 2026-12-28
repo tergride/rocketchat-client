@@ -53,7 +53,7 @@ async function load(auto = false) {
 
 async function save() {
   await load()
-  if (!data.value) return
+  if (closed || !data.value || props.ws.closedSession || !props.ws.findRoom(props.rid)) return
   try { if (await saveFile(data.value, props.file.name)) app.notice('Файл сохранён') }
   catch { app.notice('Не удалось записать файл. Проверьте выбранную папку.') }
 }

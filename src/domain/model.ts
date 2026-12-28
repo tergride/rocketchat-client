@@ -143,6 +143,8 @@ export interface Message {
 export interface Page {
   messages: Message[]
   more: boolean
+  /** Number of rows consumed before client-side filtering. */
+  count?: number
 }
 
 export type HistoryQuery = { lastSeen: number } | { aroundId: string } | { previous: string } | { next: string }
@@ -269,8 +271,9 @@ export interface Client {
   favorite(rid: string, value: boolean): Promise<void>
   mute(rid: string, value: boolean): Promise<void>
   thread(id: string, offset: number): Promise<Page>
+  threadContext?(rid: string, thread: string, aroundId: string): Promise<HistoryPage | undefined>
   list(rid: string, kind: Exclude<Collection, 'members' | 'files'>, filter: ThreadFilter, query: string, offset: number): Promise<Page>
-  members(room: Room, offset: number): Promise<User[]>
+  members(room: Room, offset: number): Promise<{ members: User[]; more: boolean }>
   files(room: Room, offset: number): Promise<{ files: Attachment[]; count: number; more: boolean }>
   find(query: string): Promise<Directory>
   direct(username: string): Promise<string>

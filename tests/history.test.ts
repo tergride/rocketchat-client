@@ -3,7 +3,7 @@ import { Feeds } from '../src/app/history'
 import type { Client, HistoryPage, Page } from '../src/domain/model'
 import { message, room } from './fixtures'
 
-function setup(client: Pick<Client, 'changes' | 'history' | 'historyContext' | 'serverTime'>) {
+function setup(client: Pick<Client, 'changes' | 'history' | 'historyContext' | 'threadContext' | 'serverTime'>) {
   const active = room()
   const feeds = new Feeds({
     client, current: () => active.id, rooms: () => [active], online: () => true,
@@ -127,6 +127,29 @@ describe('room history synchronization', () => {
     expect(next).toEqual({ from: 270, to: 750, unreadSince: 500, previous: undefined, next: 'n2' })
     await expect(feeds.context(active.id, { next: 'n2' }, next)).rejects.toMatchObject({ reason: 'invalid' })
     expect(feeds.get(active.id).map(m => m.id)).toEqual(['old', 'before', 'first', 'later', 'tail'])
+    expect(feeds.sync.get(active.id)).toMatchObject({ oldest: 1000, more: true })
+  })
+
+  it('follows thread anchors without merging a different thread or advancing the room cursor', async () => {
+    const reply = (id: string, time: number) => message(id, { time, thread: 'root' })
+    const threadContext = vi.fn<NonNullable<Client['threadContext']>>()
+      .mockResolvedValueOnce({ messages: [
+        message('other', { thread: 'different' }), reply('hit', 500), reply('right', 600),
+        message('foreign', { rid: 'elsewhere', thread: 'root' }),
+      ], previous: 'hit', next: 'right' })
+      .mockResolvedValueOnce({ messages: [reply('left', 400), reply('hit', 500)], next: 'hit' })
+      .mockResolvedValueOnce({ messages: [reply('right', 600), reply('last', 700)], previous: 'right' })
+    const { feeds, active } = setup({
+      threadContext, history: async () => ({ messages: [message('tail')], more: true }), changes: vi.fn(),
+    })
+    await feeds.refresh(active.id)
+    const around = await feeds.context(active.id, { aroundId: 'hit' }, undefined, 'root')
+    const earlier = await feeds.context(active.id, { previous: 'hit' }, around, 'root')
+    expect(earlier).toMatchObject({ from: 400, to: 600, previous: undefined, next: 'right' })
+    const later = await feeds.context(active.id, { next: 'right' }, earlier, 'root')
+    expect(later).toMatchObject({ from: 400, to: 700, previous: undefined, next: undefined })
+    expect(threadContext.mock.calls).toEqual(['hit', 'hit', 'right'].map(id => [active.id, 'root', id]))
+    expect(feeds.get(active.id).map(m => m.id)).toEqual(['left', 'hit', 'right', 'last', 'tail'])
     expect(feeds.sync.get(active.id)).toMatchObject({ oldest: 1000, more: true })
   })
 

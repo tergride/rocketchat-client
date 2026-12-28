@@ -30,9 +30,9 @@ const messages = computed(() => {
   const view = range.value
   const cursor = sync.value
   return ws.feeds.get(rid).filter(m => {
-    if (thread) return m.thread === thread
-    if (!inTimeline(m)) return false
+    if (thread ? m.thread !== thread : !inTimeline(m)) return false
     if (view) return m.time >= view.from && (!view.next || m.time <= view.to)
+    if (thread) return !ws.online || !ws.state.threadMore || m.time >= ws.state.threadOldest || m.id === isolated.value
     return !ws.online || !cursor?.more || !cursor.oldest || m.time >= cursor.oldest || m.id === isolated.value
   })
 })
@@ -49,7 +49,7 @@ const pending = computed(() => ws.state.queue.filter(item => item.rid === rid &&
 const seeking = ref(false)
 const loading = computed(() => seeking.value || (thread ? ws.state.threadLoading : ws.feeds.loading.has(rid)))
 const localMore = computed(() => start.value > 0)
-const canLoadOlder = computed(() => thread ? ws.state.threadMore : range.value ? !!range.value.previous : sync.value?.more)
+const canLoadOlder = computed(() => range.value ? !!range.value.previous : thread ? ws.state.threadMore : sync.value?.more)
 const more = computed(() => localMore.value || ws.online && canLoadOlder.value)
 const unreadSince = computed(() => {
   const current = room.value
@@ -62,7 +62,7 @@ const visited = ref(false)
 const boundaryMissing = computed(() => {
   if (range.value?.unreadSince === unseen.value) return false
   if (range.value?.next && range.value.to <= unseen.value) return true
-  const oldest = thread ? ws.state.threadOldest : range.value?.from ?? sync.value?.oldest
+  const oldest = range.value?.from ?? (thread ? ws.state.threadOldest : sync.value?.oldest)
   return !!canLoadOlder.value && !!oldest && oldest > unseen.value
 })
 const firstUnread = computed(() => unseen.value && !boundaryMissing.value &&
@@ -73,6 +73,7 @@ let observer: ResizeObserver | undefined
 let initialized = false
 let scrolling = false
 let userMoved = false
+let recovered = ''
 let flashTimer: ReturnType<typeof setTimeout> | undefined
 let reader: ReturnType<typeof setTimeout> | undefined
 
@@ -103,7 +104,7 @@ function markRead() {
       if (!target || !scroller.value || target.getBoundingClientRect().top < scroller.value.getBoundingClientRect().top) return
     }
     if (thread) { void ws.readThread(thread); return }
-    if (current.unread || current.alert || current.mentions) void ws.read(current, true)
+    if (current.unread || current.alert || current.mentions) void ws.read(current, true, 'visible')
   }, 450)
 }
 
@@ -123,7 +124,7 @@ function firstVisible() {
 }
 
 function remember() {
-  if (!scroller.value || !initialized || scrolling || !userMoved) return
+  if (!scroller.value || !initialized || scrolling || seeking.value || !userMoved || thread && ws.state.threadLoading) return
   bottom.value = atEnd()
   if (bottom.value) {
     firstId.value = ''
@@ -158,10 +159,20 @@ function include(pos: number) {
   firstId.value = messages.value[first]?.id ?? ''
 }
 
+async function recoverPosition(mid: string) {
+  recovered = mid
+  seeking.value = true
+  try {
+    const view = await ws.run(() => ws.feeds.context(rid, { aroundId: mid }, undefined, thread))
+    if (!scroller.value || ws.state.jumpTo || ws.feeds.position(rid, thread)?.mid !== mid) return
+    if (view) range.value = view
+  } finally { seeking.value = false }
+}
+
 function restore() {
   const el = scroller.value
   const saved = ws.feeds.position(rid, thread)
-  if (!el || scrolling || seeking.value) return
+  if (!el || scrolling || seeking.value || thread && ws.state.threadLoading) return
   if (saved) {
     const target = rows.get(saved.mid)?.$el as HTMLElement | undefined
     if (target) {
@@ -176,8 +187,15 @@ function restore() {
       void nextTick(() => { if (rows.has(saved.mid)) restore() })
       return
     }
-    if (!messages.value.length || loading.value) return
+    if (loading.value || ws.state.jumpTo) return
+    // Reopening a thread starts with its latest page, even if the previous visit reached much further back.
+    if (thread && ws.state.threadReady && ws.state.threadMore && ws.online && recovered !== saved.mid) {
+      void recoverPosition(saved.mid)
+      return
+    }
+    if (!messages.value.length) return
     ws.feeds.remember(rid, thread)
+    bottom.value = true
   }
   if (bottom.value) toBottom()
 }
@@ -195,7 +213,7 @@ async function shift(direction: 'older' | 'newer') {
         : direction === 'newer' && view.next ? { next: view.next } : undefined
       if (!query) return
       seeking.value = true
-      const extended = await ws.run(() => ws.feeds.context(rid, query, view))
+      const extended = await ws.run(() => ws.feeds.context(rid, query, view, thread))
       if (!extended || !scroller.value || range.value !== view) return
       range.value = extended
     } else if (direction === 'older' && !localMore.value) {
@@ -234,8 +252,8 @@ async function showMessage(id: string) {
   if (!message || !(thread ? message.thread === thread : inTimeline(message))) return
   seeking.value = true
   try {
-    if (!thread && !messages.value.some(m => m.id === id)) {
-      const view = await ws.feeds.context(rid, { aroundId: id })
+    if (!messages.value.some(m => m.id === id)) {
+      const view = await ws.feeds.context(rid, { aroundId: id }, undefined, thread)
       if (!scroller.value || ws.state.jumpTo !== id) return
       range.value = view
       isolated.value = view ? '' : id
@@ -253,6 +271,7 @@ async function goToUnread() {
   if (loading.value || scrolling || !room.value) return
   seeking.value = true
   try {
+    if (thread && boundaryMissing.value) range.value = undefined
     if (boundaryMissing.value && !thread) {
       const view = await ws.feeds.context(rid, { lastSeen: unseen.value })
       if (!scroller.value) return

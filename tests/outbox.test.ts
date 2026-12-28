@@ -38,6 +38,18 @@ describe('file policy in encrypted rooms', () => {
     return { outbox, queue, disk }
   }
 
+  it('names anonymous clipboard files before persisting and recovers unnamed uploads after restart', async () => {
+    const { outbox, queue, disk } = offline(true)
+    const files = [new File(['a'], '', { type: 'image/png' }), new File(['b'], ' ', { type: 'image/jpeg' }), file]
+    await outbox.enqueue({ ...input, text: '', files })
+    expect(queue.map(item => item.file?.name)).toEqual(['Вложение.png', 'Вложение.jpg', 'voice.ogg'])
+    expect(disk.enqueue.mock.calls[0]?.[0][0].item.file.name).toBe('Вложение.png')
+    const restarted = offline(true)
+    restarted.disk.posts.mockResolvedValue(queue.map(item => ({ ...item, file: { ...item.file, name: '' } })))
+    await restarted.outbox.restore()
+    expect(restarted.queue.map(item => item.file?.name)).toEqual(['Вложение.png', 'Вложение.jpg', 'Вложение'])
+  })
+
   it('stores the protected caption separately and never adds text to the open file on edit', async () => {
     const { outbox, queue, disk } = offline(true)
     await outbox.enqueue(input)
@@ -120,6 +132,28 @@ describe('delivery after losing a response', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it('keeps an unavailable thread reply ahead of later messages without redirecting it', async () => {
+    for (const root of [message('root', { rid: 'other' }), message('root', { thread: 'parent' }),
+      message('root', { system: 'удалил сообщение' }), message('different')]) {
+      const { outbox, send, get, queue } = setup([post('pending', { thread: 'root', mirror: true }), post('next')])
+      get.mockResolvedValue(root)
+      outbox.pump()
+      await vi.waitFor(() => expect(queue[0]?.status).toBe('failed'))
+      expect(queue[0]).toMatchObject({ thread: 'root', mirror: true, text: 'Сообщение из очереди' })
+      expect(queue[1]?.status).toBe('waiting')
+      expect(send).not.toHaveBeenCalled()
+    }
+  })
+
+  it('reconciles an accepted reply before looking up a possibly deleted parent', async () => {
+    const { outbox, send, get, queue } = setup([post('reply', { thread: 'root', verify: true })])
+    get.mockResolvedValueOnce(message('reply', { thread: 'root' })).mockRejectedValue(new ClientError('missing'))
+    outbox.pump()
+    await vi.waitFor(() => expect(queue).toHaveLength(0))
+    expect(get).toHaveBeenCalledExactlyOnceWith('reply')
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('matches an acknowledged file by upload ID, never by name', async () => {
     const file = { name: 'doc.pdf', type: 'application/pdf', size: 15, uploadedId: 'upload' }
     const { outbox, send, queue, changes } = setup([post('file', { file, created: 9000000, submittedAt: 550000, verify: true })])
@@ -128,6 +162,21 @@ describe('delivery after losing a response', () => {
     expect(changes).toHaveBeenCalledOnce()
     expect(changes).toHaveBeenCalledWith('general', 250000)
     expect(send).not.toHaveBeenCalled()
+  })
+
+  it('drops stale upload metadata only on explicit rejection of the temporary upload', async () => {
+    for (const reason of ['missing-upload', 'invalid'] as const) {
+      const source = { name: 'image.png', type: 'image/png', size: 15 }
+      const uploaded = { ...source, uploadedId: 'old', url: '/file-upload/old/image.png', encryption: { key: {}, iv: 'iv', hash: 'digest' } }
+      const { outbox, send, queue } = setup([post('file', { file: { ...uploaded } })])
+      send.mockRejectedValueOnce(new ClientError(reason))
+      outbox.pump()
+      const missing = reason === 'missing-upload'
+      await vi.waitFor(() => expect(queue[0]?.status).toBe(missing ? 'failed' : 'uncertain'))
+      expect(queue[0]?.verify).toBe(!missing)
+      expect(queue[0]?.file).toEqual(missing ? source : uploaded)
+      expect(send).toHaveBeenCalledOnce()
+    }
   })
 
   it('keeps a queued attachment when the server reduces its limit before reconnect', async () => {

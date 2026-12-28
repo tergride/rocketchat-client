@@ -54,11 +54,14 @@ export class Workspace {
     profiles: new Map<string, User>(),
   })
   readonly activeReads = shallowReactive(new Set<string>())
+  private readonly changingFollows = shallowReactive(new Set<string>())
+  private unreadUntilReopen = ''
   private verified = false
   private closed = false
   private stream?: Stream
   private live = false
   private refreshTask?: Promise<void>
+  private readonly revokedDuringRefresh = new Set<string>()
   private reconnectTask?: Promise<void>
   private nextSettingsCheck = 0
   private ticker?: ReturnType<typeof setTimeout>
@@ -92,7 +95,8 @@ export class Workspace {
         })
         if (this.state.queue.length) void this.outbox.acknowledge(m).catch(e => this.error(e))
       },
-      error: (e, background) => this.error(e, background), revoked: rid => this.revoke(rid),
+      error: (e, background) => this.error(e, background || e.reason === 'offline'),
+      revoked: rid => this.revoke(rid),
       updated: () => io.storageChanged(), online: () => this.online,
     })
     this.outbox = new Outbox({
@@ -233,14 +237,23 @@ export class Workspace {
   }
 
   refreshRooms(preferred?: string) {
-    this.refreshTask ??= this.loadRooms(preferred).finally(() => { this.refreshTask = undefined })
+    if (this.closed) return Promise.resolve()
+    // A concurrent request can reflect a newer subscription event than the in-flight snapshot.
+    // Waiters on the same snapshot share one follow-up request.
+    if (this.refreshTask) return this.refreshTask.then((): Promise<void> => this.refreshTask ?? this.refreshRooms(preferred))
+    this.refreshTask = this.loadRooms(preferred).finally(() => {
+      this.revokedDuringRefresh.clear()
+      this.refreshTask = undefined
+    })
     return this.refreshTask
   }
 
   private async loadRooms(preferred?: string) {
     const checkedAt = this.client.serverTime?.() ?? Date.now()
-    const rooms = await this.client.rooms()
+    const snapshot = await this.client.rooms()
     if (this.closed) return
+    for (const id of this.revokedDuringRefresh) this.client.encryption?.forget(id)
+    const rooms = snapshot.filter(room => !this.revokedDuringRefresh.has(room.id))
     const existing = new Set(rooms.map(r => r.id))
     for (const old of [...this.state.rooms]) if (!existing.has(old.id)) this.revoke(old.id)
     let reopen = false
@@ -262,7 +275,7 @@ export class Workspace {
     this.state.rooms = rooms
     if (this.client && this.demo) {
       const first = rooms[0]
-      if (first) for (const person of await this.client.members(first, 0)) this.state.profiles.set(person.username, person)
+      if (first) for (const person of (await this.client.members(first, 0)).members) this.state.profiles.set(person.username, person)
     }
     if (this.closed) return
     if (!this.room) {
@@ -333,7 +346,9 @@ export class Workspace {
   }
 
   private revoke(rid: string) {
+    if (this.refreshTask) this.revokedDuringRefresh.add(rid)
     this.client.encryption?.forget(rid)
+    if (this.unreadUntilReopen === rid) this.unreadUntilReopen = ''
     if (this.state.current === rid) {
       this.closePanel()
       this.state.current = ''
@@ -435,6 +450,7 @@ export class Workspace {
 
   async openRoom(rid: string) {
     if (!this.findRoom(rid) || this.closed) return
+    this.unreadUntilReopen = ''
     this.closePanel()
     this.state.jumpTo = ''
     this.state.current = rid
@@ -554,7 +570,7 @@ export class Workspace {
     const messages = kind === 'search' ? offlineSearch(this.messages, query) : this.messages.filter(m =>
       kind === 'starred' ? m.starred : kind === 'pinned' ? m.pinned
         : m.replies && (filter === 'all' || (filter === 'following' ? m.following : this.room?.threadUnread.includes(m.id))))
-    return { messages, more: false }
+    return { messages, more: false, count: messages.length }
   }
 
   async jump(message: Message, fromNotice = false) {
@@ -595,13 +611,17 @@ export class Workspace {
     this.stream?.typing(rid, false, thread)
   }
 
-  async read(room: Room, value: boolean) {
+  async read(room: Room, value: boolean, source: 'manual' | 'visible' = 'manual') {
     if (!this.online || this.activeReads.has(room.id) || room.encrypted && room.keyState !== 'ready') return
+    if (source === 'visible' && this.unreadUntilReopen === room.id) return
     this.activeReads.add(room.id)
     try {
       await this.client.read(room.id, value)
       const current = this.findRoom(room.id)
-      if (current) Object.assign(current, { unread: value ? 0 : 1, mentions: 0, alert: !value, lastRead: value ? Date.now() : 0 })
+      if (!current || this.closed) return
+      if (this.state.current === room.id) this.unreadUntilReopen = value ? '' : room.id
+      Object.assign(current, { unread: value ? 0 : 1, mentions: 0, alert: !value, lastRead: value ? this.client.serverTime?.() ?? Date.now() : 0 })
+      await this.disk?.saveRooms(this.state.rooms)
     } catch (error) { this.error(error, value) }
     finally { this.activeReads.delete(room.id) }
   }
@@ -636,10 +656,22 @@ export class Workspace {
     await this.fetchMessage(message.id, message.rid)
   }
 
+  canChangeFollow(root: Message) {
+    // Rocket.Chat adds the author back to the followers when it saves a reply.
+    return this.online && !this.changingFollows.has(root.id) && !this.state.queue.some(item =>
+      item.rid === root.rid && item.thread === root.id && (item.status === 'waiting' || item.status === 'sending'))
+  }
+
   async flag(message: Message, kind: 'pin' | 'star' | 'follow') {
+    if (kind === 'follow') {
+      if (!this.canChangeFollow(message)) return
+      this.changingFollows.add(message.id)
+    }
     const set = !(kind === 'pin' ? message.pinned : kind === 'star' ? message.starred : message.following)
-    await this.client.flag(message.id, kind, set)
-    await this.fetchMessage(message.id, message.rid)
+    try {
+      await this.client.flag(message.id, kind, set)
+      await this.fetchMessage(message.id, message.rid)
+    } finally { if (kind === 'follow') this.changingFollows.delete(message.id) }
   }
 
   stop() {

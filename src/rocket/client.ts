@@ -251,25 +251,49 @@ export class RocketClient implements Client {
     return { messages, more: more(data, messages.length, offset) }
   }
 
+  async threadContext(rid: string, thread: string, aroundId: string): Promise<HistoryPage | undefined> {
+    if (Number.parseInt(this.server.version, 10) < 9) return
+    const { messages: raw, offset, total } = await this.api.get('chat.getThreadMessages', { tmid: thread, aroundId, count: pageSize })
+    const messages = await this.messages(raw, rid)
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
+      typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 ||
+      messages.some(row => row.thread !== thread)) throw new ClientError('invalid')
+    if (!messages.some(row => row.id === aroundId)) throw new ClientError('missing')
+    // aroundId returns replies in ascending order. Anchor subsequent requests to messages, not shifting offsets.
+    return {
+      messages,
+      previous: offset ? messages[0]?.id : undefined,
+      next: offset + messages.length < total ? messages.at(-1)?.id : undefined,
+    }
+  }
+
   async list(rid: string, kind: Exclude<Collection, 'members' | 'files'>, filter: ThreadFilter, query: string, offset: number) {
     const common = { roomId: rid, count: pageSize, offset }
     const data = kind === 'threads' ? await this.api.get('chat.getThreadsList', {
       rid, type: filter === 'all' ? undefined : filter, count: pageSize, offset,
     }) : kind === 'search' ? await this.api.get('chat.search', { ...common, searchText: query })
       : await this.api.get(kind === 'pinned' ? 'chat.getPinnedMessages' : 'chat.getStarredMessages', common)
-    const messages = await this.messages(data.threads ?? data.messages, rid)
-    return { messages: kind === 'search' ? messages.filter(m => !m.encrypted) : messages, more: more(data, messages.length, offset) }
+    const raw = rows(data.threads ?? data.messages)
+    const messages = await this.messages(raw, rid)
+    return {
+      messages: kind === 'search' ? messages.filter(m => !m.encrypted) : messages,
+      count: raw.length, more: more(data, raw.length, offset),
+    }
   }
 
   async members(room: Room, offset: number) {
     const data = await this.api.get(apiGroup(room) + '.members', { roomId: room.id, offset, count: pageSize })
-    return rows(data.members).map(decodeUser)
+    const members = rows(data.members).map(decodeUser)
+    return { members, more: more(data, members.length, offset) }
   }
 
   async files(room: Room, offset: number) {
-    const data = await this.api.get(apiGroup(room) + '.files', { roomId: room.id, offset, count: pageSize })
+    const data = await this.api.get(apiGroup(room) + '.files', {
+      roomId: room.id, offset, count: pageSize, onlyConfirmed: Number.parseInt(this.server.version, 10) >= 9 || undefined,
+    })
     const entries = rows(data.files)
-    const decoded = await Promise.all(entries.map(row => this.encryption.readFile(room.id, row)))
+    // Older servers can include uploads still awaiting rooms.mediaConfirm.
+    const decoded = await Promise.all(entries.filter(row => !row.expiresAt).map(row => this.encryption.readFile(room.id, row)))
     return { files: decoded.filter(file => !!file), count: entries.length, more: more(data, entries.length, offset) }
   }
 

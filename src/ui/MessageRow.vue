@@ -92,6 +92,7 @@ defineExpose({ edit })
           </div>
         </div>
         <RichText v-else-if="message.text" :ws="ws" :text="message.text" />
+        <span v-if="message.removedFiles" class="muted">Вложение удалено</span>
         <span v-if="message.edited && !editing" class="edited">изменено</span>
         <AttachmentView v-for="file in message.attachments" :key="file.url + app.ui.cacheVersion" :ws="ws" :file="file" :rid="message.rid"/>
         <div v-if="message.reactions.length" class="reactions">
@@ -127,7 +128,7 @@ defineExpose({ edit })
           <button v-if="!ws.demo" @click="copy(true)"><Link2/> Копировать ссылку</button>
           <button :disabled="!ws.online" @click="flag('star')"><Star/> {{ message.starred ? 'Убрать из сохранённых' : 'Сохранить сообщение' }}</button>
           <button :disabled="!ws.online" @click="flag('pin')"><PinOff v-if="message.pinned"/><Pin v-else/> {{ message.pinned ? 'Открепить' : 'Закрепить' }}</button>
-          <button v-if="ws.server.threads && !message.thread" :disabled="!ws.online" @click="flag('follow')"><BellOff v-if="message.following"/><Bell v-else/>{{ message.following ? 'Не следить за тредом' : 'Следить за тредом' }}</button>
+          <button v-if="ws.server.threads && !message.thread" :disabled="!ws.canChangeFollow(message)" @click="flag('follow')"><BellOff v-if="message.following"/><Bell v-else/>{{ message.following ? 'Не следить за тредом' : 'Следить за тредом' }}</button>
           <hr v-if="editable"/>
           <button v-if="editable && !ws.server.readOnly && message.text && !(message.encrypted && message.attachments.length)" :disabled="!ws.online" @click="edit"><Pencil/> Изменить</button>
           <button v-if="editable" class="danger" :disabled="!ws.online" @click="confirming = true"><Trash2/> Удалить</button>

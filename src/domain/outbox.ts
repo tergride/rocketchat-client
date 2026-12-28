@@ -10,7 +10,7 @@ export interface Delivery {
   queue: Outgoing[]
   userId: string
   ready(): boolean
-  limits?(): Pick<Server, 'maxFile' | 'maxMessage' | 'readOnly' | 'encryption'>
+  limits?(): Pick<Server, 'maxFile' | 'maxMessage' | 'readOnly' | 'encryption'> & { threads?: boolean }
   refreshLimits?(): Promise<void>
   room(id: string): Room | undefined
   confirmed(message: Message, fromFeed: boolean): void
@@ -31,6 +31,12 @@ interface Compose {
 const unknownResult = 'Результат неизвестен. Сверьте сообщение с сервером перед повтором.'
 const retryable = ['offline', 'server', 'rate']
 
+export function outgoingFilename(file: Pick<File, 'name' | 'type'>) {
+  if (file.name.trim()) return file.name
+  const image = /^image\/(png|jpe?g|gif|webp|bmp|avif)(?:;|$)/i.exec(file.type)?.[1]?.toLowerCase()
+  return image ? 'Вложение.' + (image === 'jpeg' ? 'jpg' : image) : 'Вложение'
+}
+
 export class Outbox {
   private active = new Map<string, AbortController>()
   private copies = new Map<string, Blob>()
@@ -44,6 +50,7 @@ export class Outbox {
     if (this.stopped) return
     for (const post of saved.sort((a, b) => a.created - b.created)) {
       if (post.status === 'sending') post.status = 'waiting'
+      if (post.file) post.file.name = outgoingFilename(post.file)
       post.progress = undefined
       this.io.queue.push(post)
     }
@@ -71,7 +78,7 @@ export class Outbox {
         rid: input.rid, id: newId(), created: baseTime + index, text: index === 0 ? text : '',
         status: 'waiting', attempts: 0, thread: input.thread, mirror: file && input.thread ? false : input.mirror,
         secure: room.encrypted, shareMentions: !file && shareMentions || undefined,
-        file: file && { name: file.name, size: file.size, type: file.type, withoutE2EE: openFile || undefined },
+        file: file && { name: outgoingFilename(file), size: file.size, type: file.type, withoutE2EE: openFile || undefined },
       }
       return { item, data: file }
     })
@@ -206,6 +213,18 @@ export class Outbox {
     }
   }
 
+  private async checkThread(rid: string, root: string) {
+    if (this.io.limits?.().threads === false) throw new ClientError('denied', 'Сервер отключил треды. Ответ сохранён в очереди.')
+    // Rocket.Chat can accept a stale tmid even after the original message has been deleted.
+    try {
+      const source = await this.io.client.get(root)
+      if (source.id === root && source.rid === rid && !source.thread && !source.system) return
+    } catch (error) {
+      if (!['denied', 'missing'].includes(problem(error).reason)) throw error
+    }
+    throw new ClientError('denied', 'Исходное сообщение недоступно. Ответ сохранён в очереди.')
+  }
+
   private async deliver(item: Outgoing, signal: AbortSignal) {
     item.status = 'sending'
     item.reason = undefined
@@ -226,14 +245,23 @@ export class Outbox {
           limits.maxMessage > 0 && item.text.length > limits.maxMessage)) {
           throw new ClientError('large', 'Сообщение или вложение превышает текущий лимит сервера.')
         }
+        if (item.thread) {
+          await this.checkThread(item.rid, item.thread)
+          signal.throwIfAborted()
+        }
         if (item.file && !item.file.uploadedId) {
           const data = await this.io.disk?.copy(item.id) ?? this.copies.get(item.id)
           signal.throwIfAborted()
           if (!data) throw new ClientError('storage', 'Копия вложения недоступна.')
+          this.requireWritable(item.rid, item.secure)
           item.progress = 0
           item.file.uploadedId = await this.io.client.upload(item, data, percent => { item.progress = percent }, signal)
           item.progress = 100
           signal.throwIfAborted()
+          if (item.thread) {
+            await this.checkThread(item.rid, item.thread)
+            signal.throwIfAborted()
+          }
         }
         this.requireWritable(item.rid, item.secure)
         if (!this.io.ready()) throw new ClientError('offline')
@@ -251,6 +279,12 @@ export class Outbox {
       if (signal.aborted || this.stopped) return
       const failure = problem(error)
       if (submitted && ['denied', 'expired', 'rate', 'missing', 'large', 'unsupported'].includes(failure.reason)) item.verify = false
+      if (submitted && item.file && failure.reason === 'missing-upload') {
+        item.verify = false
+        delete item.file.uploadedId
+        delete item.file.url
+        delete item.file.encryption
+      }
       item.attempts++
       item.reason = failure.message
       item.progress = undefined

@@ -1,5 +1,5 @@
 export type Reason = 'offline' | 'redirect' | 'denied' | 'expired' | 'unsupported' | 'invalid' | 'large'
-  | 'rate' | 'server' | 'login' | '2fa' | 'bad-code' | 'missing' | 'cancel' | 'storage' | 'conflict' | 'invalid-server'
+  | 'rate' | 'server' | 'login' | '2fa' | 'bad-code' | 'missing' | 'missing-upload' | 'cancel' | 'storage' | 'conflict' | 'invalid-server'
 
 const descriptions: Record<Reason, string> = {
   offline: 'Нет связи с сервером. Проверьте адрес, сеть и сертификат.',
@@ -15,6 +15,7 @@ const descriptions: Record<Reason, string> = {
   '2fa': 'Для входа нужен код подтверждения.',
   'bad-code': 'Код не подошёл. Попробуйте ещё раз.',
   missing: 'Объект не найден или уже недоступен.',
+  'missing-upload': 'Сервер больше не хранит временный файл. Нажмите «Повторить», чтобы загрузить его заново.',
   cancel: 'Действие отменено.',
   storage: 'Не удалось сохранить данные на устройстве.',
   conflict: 'Такой объект уже существует.',
@@ -47,12 +48,28 @@ export function problem(error: unknown) {
   }
 }
 
-export function responseError(status: number, tag: string, login: boolean, retryAfter?: string | null) {
+export interface RetryHeaders {
+  date?: string | null
+  retryAfter?: string | null
+  rateLimitReset?: string | null
+}
+
+function retryDelay({ date, retryAfter, rateLimitReset }: RetryHeaders, timeToReset: unknown) {
+  const now = Date.parse(date ?? '') || Date.now()
+  const retry = retryAfter?.trim()
+  // Rocket.Chat sends an epoch in milliseconds. Use its clock even when the device is out of sync.
+  const wait = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry ?? '') - now
+  const reset = rateLimitReset && /^\d+$/.test(rateLimitReset) ? Number(rateLimitReset) - now : NaN
+  const delay = [wait, timeToReset, reset].find((ms): ms is number =>
+    typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0 && ms <= 2147483647)
+  return Math.max(1000, delay ?? 15000)
+}
+
+export function responseError(status: number, tag: string, login: boolean, headers: RetryHeaders = {}, timeToReset?: unknown) {
   if (/totp-invalid|invalid-totp|invalid-2fa|2fa-invalid/i.test(tag)) return new ClientError('bad-code')
   if (/totp-required|2fa-required|two-factor-required/i.test(tag)) return new ClientError('2fa')
   if (status === 429 || /too-many-requests/i.test(tag)) {
-    const delay = Number(retryAfter) * 1000 || Date.parse(retryAfter || '') - Date.now() || 15000
-    return new ClientError('rate', undefined, Math.max(1000, delay))
+    return new ClientError('rate', undefined, retryDelay(headers, timeToReset))
   }
   if (status >= 500) return new ClientError('server')
   if (status === 401) return new ClientError(login ? 'login' : 'expired')

@@ -204,7 +204,10 @@ export class DemoClient implements Client {
     return { messages: copy(items), more: false }
   }
 
-  async members(room: Room) { return copy(this.people.filter(p => room.type !== 'd' || p.id === demoUser.id || p.id === room.id)) }
+  async members(room: Room) {
+    const members = copy(this.people.filter(p => room.type !== 'd' || p.id === demoUser.id || p.id === room.id))
+    return { members, more: false }
+  }
   async files(room: Room) {
     const files = copy(this.timeline.filter(m => m.rid === room.id).flatMap(m => m.attachments))
     return { files, count: files.length, more: false }

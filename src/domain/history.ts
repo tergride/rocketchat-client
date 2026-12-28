@@ -39,7 +39,8 @@ export function syncOrder(rooms: Room[], current: string, lastViews: Record<stri
 
 export function preview(message: Message) {
   if (message.encrypted) return 'Зашифрованное сообщение'
-  return (message.system || message.text || message.attachments[0]?.name || 'Вложение').replace(/\s+/g, ' ').slice(0, 180)
+  return (message.system || message.text || message.attachments[0]?.name || (message.removedFiles ? 'Вложение удалено' : 'Вложение'))
+    .replace(/\s+/g, ' ').slice(0, 180)
 }
 
 export function canWrite(room: Room, serverReadOnly = false): string {

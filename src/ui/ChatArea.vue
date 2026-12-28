@@ -107,7 +107,8 @@ async function leave() {
             <button v-if="ws.client.encryption && (room.encrypted || ws.server.encryption?.enabled && room.type !== 'c' && !room.federated)" @click="app.dialog('encryption')"><LockKeyhole/> Сквозное шифрование</button>
             <hr/>
             <button :disabled="!ws.online" @click="ws.run(() => ws.toggle(room!, 'muted'))"><Bell v-if="room.muted"/><BellOff v-else/> {{ room.muted ? 'Включить уведомления' : 'Без уведомлений' }}</button>
-            <button :disabled="!ws.online" @click="ws.read(room, !!room.unread || room.alert)"><CheckCheck v-if="room.unread || room.alert"/><CircleDot v-else/> {{ room.unread || room.alert ? 'Отметить прочитанным' : 'Отметить непрочитанным' }}</button>
+            <button :disabled="!ws.online || ws.activeReads.has(room.id) || room.encrypted && room.keyState !== 'ready'"
+              @click="ws.read(room, !!room.unread || room.alert)"><CheckCheck v-if="room.unread || room.alert"/><CircleDot v-else/> {{ room.unread || room.alert ? 'Отметить прочитанным' : 'Отметить непрочитанным' }}</button>
             <hr/>
             <button class="danger" :disabled="!ws.online" @click="leaving = true"><LogOut/> {{ room.type === 'd' ? 'Скрыть диалог' : room.teamMain ? 'Покинуть команду' : 'Покинуть комнату' }}</button>
           </Menu>

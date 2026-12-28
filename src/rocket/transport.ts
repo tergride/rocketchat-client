@@ -3,13 +3,11 @@ import { encode64 } from '../domain/base64'
 import type { Auth } from '../domain/model'
 import { android } from '../domain/settings'
 import { object, string, type Json } from './decode'
-import { ClientError, problem, responseError } from './errors'
+import { ClientError, problem, responseError, type RetryHeaders } from './errors'
 import { assetPath, loopback, serverUrl } from './urls'
 
-interface Reply {
+interface Reply extends RetryHeaders {
   status: number
-  date?: string | null
-  retryAfter?: string | null
   data: unknown
 }
 
@@ -23,11 +21,11 @@ type Query = Record<string, string | boolean | number | string[] | undefined>
 type SecondFactor = { method: string; code: string }
 
 function payload(response: Reply, login = false): Json {
-  const { status, retryAfter } = response
+  const { status } = response
   const body = object(response.data)
   if (status < 200 || status >= 300 || body.success === false || body.status === 'error') {
     const tag = [body.errorType, body.error, body.message].map(string).join(' ')
-    const error = responseError(status, tag, login, retryAfter)
+    const error = responseError(status, tag, login, response, object(body.details).timeToReset)
     if (login && (error.reason === '2fa' || error.reason === 'bad-code')) {
       const method = object(body.details).method
       if (method === 'email' || method === 'totp') error.factor = method
@@ -64,7 +62,10 @@ async function json(response: Response): Promise<Reply> {
     if (error instanceof SyntaxError) return undefined
     throw error
   })
-  return { status: response.status, date: response.headers.get('date'), retryAfter: response.headers.get('retry-after'), data }
+  return {
+    status: response.status, data, date: response.headers.get('date'),
+    retryAfter: response.headers.get('retry-after'), rateLimitReset: response.headers.get('x-ratelimit-reset'),
+  }
 }
 
 async function nativeAsset(call: Call, limit: number) {
@@ -169,6 +170,8 @@ export class Transport {
       // FOSS getSingleMessage returns API.failure() without an error code only for a missing ID.
       if (path.startsWith('/api/v1/chat.getMessage?') && response.status === 400 &&
         result.success === false && Object.keys(result).length === 1) throw new ClientError('missing')
+      if (path.startsWith('/api/v1/rooms.mediaConfirm/') && response.status === 400 &&
+        (result.errorType === 'invalid-file' || result.error === 'invalid-file')) throw new ClientError('missing-upload')
       return payload(response, path === '/api/v1/login')
     } catch (error) { return this.reject(error, path) }
   }

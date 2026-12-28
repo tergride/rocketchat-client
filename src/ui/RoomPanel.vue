@@ -38,6 +38,27 @@ let generation = 0
 let offset = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
+// A file list requested before the DDP removal can arrive afterwards.
+const removedFiles = new Set<string>()
+const available = (file: Attachment) => !file.id || !removedFiles.has(file.id)
+if (panel === 'files') watch(() => ws.feeds.get(current), (messages, previous) => {
+  const before = removedFiles.size
+  const remaining = new Set<string>()
+  for (const message of messages) {
+    if (message.removedFiles === 'all') continue
+    remaining.add(message.id)
+    for (const id of message.removedFiles ?? []) removedFiles.add(id)
+  }
+  for (const message of previous ?? []) {
+    if (!message.attachments.length || remaining.has(message.id)) continue
+    for (const file of message.attachments) if (file.id) removedFiles.add(file.id)
+  }
+  if (before === removedFiles.size) return
+  const kept = files.value.filter(available)
+  offset = Math.max(0, offset - (files.value.length - kept.length))
+  files.value = kept
+}, { immediate: true })
+
 async function load(reset = false) {
   if (panel === 'thread') return
   const stamp = ++generation
@@ -68,22 +89,27 @@ async function load(reset = false) {
     } else if (panel === 'members') {
       const result = await ws.client.members(room.value, offset)
       if (stamp !== generation) return
-      members.value.push(...result)
-      for (const person of result) ws.state.profiles.set(person.username, person)
-      offset += result.length
-      more.value = result.length >= 50
+      const byId = new Map(members.value.map(person => [person.id, person]))
+      for (const person of result.members) {
+        byId.set(person.id, person)
+        ws.state.profiles.set(person.username, person)
+      }
+      members.value = [...byId.values()]
+      offset += result.members.length
+      more.value = result.more
     } else if (panel === 'files') {
       const result = ws.online ? await ws.client.files(room.value, offset) :
         { files: ws.messages.flatMap(m => m.attachments), count: 0, more: false }
       if (stamp !== generation) return
-      files.value.push(...result.files)
-      offset += result.count
+      const kept = result.files.filter(available)
+      files.value.push(...kept)
+      offset += Math.max(0, result.count - (result.files.length - kept.length))
       more.value = result.more
     } else {
       const result = await ws.list(panel, filter.value, query.value.trim(), offset)
       if (stamp !== generation) return
       ids.value = [...new Set([...ids.value, ...result.messages.map(m => m.id)])]
-      offset += result.messages.length
+      offset += result.count ?? result.messages.length
       more.value = result.more
     }
   } catch (e) {
@@ -100,6 +126,10 @@ async function dm(person: User) {
 watch(query, () => {
   generation++
   clearTimeout(timer)
+  ids.value = []
+  error.value = ''
+  more.value = false
+  busy.value = !!query.value.trim()
   timer = setTimeout(() => { void load(true) }, 330)
 })
 watch(filter, () => { void load(true) })
@@ -117,7 +147,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer) })
       <h3 class="grow">{{ titles[panel] }}</h3>
       <button v-if="panel === 'thread' && ws.root" class="icon" title="К исходному сообщению" aria-label="К исходному сообщению" @click="ws.jump(ws.root!)"><Hash/></button>
       <button v-if="panel === 'thread' && ws.root" class="icon" :title="ws.root.following ? 'Не следить за тредом' : 'Следить за тредом'"
-        :aria-label="ws.root.following ? 'Не следить за тредом' : 'Следить за тредом'" :disabled="!ws.online" @click="ws.run(() => ws.flag(ws.root!, 'follow'))">
+        :aria-label="ws.root.following ? 'Не следить за тредом' : 'Следить за тредом'" :disabled="!ws.canChangeFollow(ws.root)" @click="ws.run(() => ws.flag(ws.root!, 'follow'))">
         <BellOff v-if="ws.root.following"/><Bell v-else/>
       </button>
       <button v-if="panel === 'members' && room.type !== 'd'" class="icon" title="Пригласить" aria-label="Пригласить" @click="app.dialog('invite')"><UserPlus/></button>
@@ -148,7 +178,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer) })
       </template>
       <div v-if="error" class="note error">{{ error }} <button class="link" @click="load(true)">Повторить</button></div>
       <p v-else-if="panel === 'search' && !query" class="prompt">Поиск только в «{{ room.title }}»</p>
-      <p v-else-if="!items.length && !files.length && !members.length && !related.length && !busy" class="prompt">{{ query ? 'Совпадений нет' : 'Здесь пока пусто' }}</p>
+      <p v-else-if="!items.length && !files.length && !members.length && !related.length && !busy && !more" class="prompt">{{ query ? 'Совпадений нет' : 'Здесь пока пусто' }}</p>
       <button v-for="person in members" :key="person.id" class="person" :disabled="person.id === ws.user.id" @click="dm(person)">
         <Avatar :ws="ws" :name="person.name" :username="person.username" presence/>
         <span class="grow"><b class="clip">{{ person.name }}</b><span class="help clip">@{{ person.username }}</span></span>

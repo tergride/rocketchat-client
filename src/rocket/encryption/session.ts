@@ -311,7 +311,10 @@ export class Keychain implements Encryption {
 
   async readFile(rid: string, file: Json) {
     if (file.rid && file.rid !== rid) return
-    const source = decodeFile(file)
+    // The uploads API can return the server's internal absolute URL behind a reverse proxy.
+    // Use the workspace-relative path and keep the stored (possibly encrypted) filename.
+    const path = string(file.path)
+    const source = decodeFile({ ...file, url: undefined, path: path.startsWith('/file-upload/') ? path : undefined })
     if (!source || !file.content) return source
     const keys = this.keys.get(rid)
     if (!keys) return

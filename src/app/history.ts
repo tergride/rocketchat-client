@@ -6,7 +6,7 @@ import { ClientError, problem } from '../rocket/errors'
 
 interface FeedOptions {
   disk?: AccountStorage
-  client: Pick<Client, 'changes' | 'history' | 'historyContext' | 'serverTime'>
+  client: Pick<Client, 'changes' | 'history' | 'historyContext' | 'threadContext' | 'serverTime'>
   current(): string
   rooms(): Room[]
   received(message: Message): void
@@ -207,12 +207,15 @@ export class Feeds {
     }
   }
 
-  async context(rid: string, query: HistoryQuery, current?: HistoryRange): Promise<HistoryRange | undefined> {
+  async context(rid: string, query: HistoryQuery, current?: HistoryRange, thread?: string): Promise<HistoryRange | undefined> {
     const epoch = this.generation.get(rid) ?? 0
     if (!this.io.online() || !this.allowed(rid, epoch)) return
-    const page = await this.io.client.historyContext?.(rid, query)
+    const anchor = 'aroundId' in query ? query.aroundId : 'previous' in query ? query.previous : 'next' in query ? query.next : undefined
+    const page = thread
+      ? anchor && await this.io.client.threadContext?.(rid, thread, anchor)
+      : await this.io.client.historyContext?.(rid, query)
     if (!page || !this.allowed(rid, epoch)) return
-    const entries = page.messages.filter(m => m.rid === rid && inTimeline(m))
+    const entries = page.messages.filter(m => m.rid === rid && (thread ? m.thread === thread : inTimeline(m)))
     if (!entries.length && !current) return
     // Keep an isolated reading window separate from the checkpoint of the live tail.
     const previous = current && 'next' in query ? current.previous : page.previous

@@ -42,6 +42,7 @@ pub struct Reply {
     pub status: u16,
     pub date: Option<String>,
     pub retry_after: Option<String>,
+    pub rate_limit_reset: Option<String>,
     pub data: Option<Value>,
 }
 
@@ -136,17 +137,17 @@ pub async fn read_reply(mut response: Response) -> Result<Reply, Failure> {
     if response.status().is_redirection() {
         return Err("redirect");
     }
-    let retry_after = response
-        .headers()
-        .get("retry-after")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    let retry_after = header("retry-after");
+    let rate_limit_reset = header("x-ratelimit-reset");
     let status = response.status().as_u16();
-    let date = response
-        .headers()
-        .get("date")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
+    let date = header("date");
     let mut buf = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(request_error)? {
         if buf.len() + chunk.len() > MAX_JSON {
@@ -159,6 +160,7 @@ pub async fn read_reply(mut response: Response) -> Result<Reply, Failure> {
         status,
         date,
         retry_after,
+        rate_limit_reset,
         data,
     })
 }

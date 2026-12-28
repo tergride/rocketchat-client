@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { AtSign, Bold, Check, Code, Italic, LetterText, LoaderCircle, Mic, Paperclip, Quote, SendHorizontal, Smile, Square, Strikethrough, Trash2, X } from '@lucide/vue'
 import type { Workspace } from '../app/workspace'
 import { app } from '../app/store'
 import { attachmentMode, canWrite, draftKey } from '../domain/history'
 import type { Message, User } from '../domain/model'
 import { emoji } from '../domain/markup'
+import { outgoingFilename } from '../domain/outbox'
 import { sizeLabel } from '../domain/settings'
 import Menu from './Menu.vue'
 import MentionHint from './MentionHint.vue'
@@ -25,8 +26,10 @@ const seconds = ref(0)
 const mentions = ref<string>()
 const mentionPrefix = ref('@')
 const activeSuggestion = ref(-1)
-const members = shallowRef<User[]>()
-let loadingMembers = false
+const members = shallowRef<Map<string, User>>()
+const loadingMembers = ref(false)
+const moreMembers = ref(false)
+let memberOffset = 0
 let recorder: MediaRecorder | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 let discard = false
@@ -52,21 +55,36 @@ const possible = computed(() => {
     return props.ws.state.rooms.filter(r => r.type === 'c' && (r.name.toLowerCase().includes(pattern)
       || r.title.toLowerCase().includes(pattern))).slice(0, 5).map(r => ({ id: r.id, name: r.title, username: r.name }))
   }
-  const people = members.value ?? [...props.ws.state.profiles.values()]
+  const people = [...(members.value ?? props.ws.state.profiles).values()]
   return people.filter(p => p.id !== props.ws.user.id &&
     (p.username.toLowerCase().includes(pattern) || p.name.toLowerCase().includes(pattern))).slice(0, 5)
 })
 
-async function suggestMembers() {
+const offerMore = computed(() => mentions.value !== undefined && mentionPrefix.value === '@' &&
+  props.ws.online && moreMembers.value && possible.value.length < 5)
+
+watch(() => room.value?.members, () => {
+  members.value = undefined
+  memberOffset = 0
+  moreMembers.value = false
+})
+
+async function suggestMembers(next = false) {
   const current = room.value
-  if (!current || current.type === 'd' || !props.ws.online || members.value || loadingMembers) return
-  loadingMembers = true
+  if (!current || current.type === 'd' || !props.ws.online || loadingMembers.value || !next && members.value) return
+  loadingMembers.value = true
   try {
     // Never use an E2EE draft as a remote search query.
-    const list = await props.ws.client.members(current, 0)
-    if (!disposed && room.value?.id === current.id) members.value = list
-  } catch (error) { props.ws.error(error, true) }
-  finally { loadingMembers = false }
+    const result = await props.ws.client.members(current, memberOffset)
+    if (disposed || room.value?.id !== current.id || room.value.members !== current.members) return
+    const known = new Map(members.value)
+    for (const person of result.members) known.set(person.id, person)
+    moreMembers.value = result.more && known.size > (members.value?.size ?? 0)
+    memberOffset += result.members.length
+    members.value = known
+    if (next && mentions.value !== undefined) input.value?.focus()
+  } catch (error) { props.ws.error(error, !next) }
+  finally { loadingMembers.value = false }
 }
 
 function resize() {
@@ -216,9 +234,12 @@ defineExpose({ quote, addFiles, focus: () => input.value?.focus() })
     <div v-if="disabled" class="readonly note">{{ disabled }}</div>
     <template v-else>
       <div v-if="typing" class="typing">{{ typing }} {{ typing.includes(',') ? 'печатают' : 'печатает' }}…</div>
-      <div v-if="possible.length" class="mentions">
+      <div v-if="possible.length || offerMore" class="mentions">
         <button v-for="(person, index) in possible" :key="person.id" :class="{ active: index === activeSuggestion }" @click="mention(person.username)">
           <b class="clip">{{ person.name }}</b><span class="muted clip">{{ mentionPrefix }}{{ person.username }}</span>
+        </button>
+        <button v-if="offerMore" class="link" :disabled="loadingMembers" @mousedown.prevent @click="suggestMembers(true)">
+          <LoaderCircle v-if="loadingMembers" class="spinner sm"/> Загрузить ещё участников
         </button>
       </div>
       <MentionHint v-if="room?.encrypted" :text="text" :policy="ws.server.encryption" />
@@ -230,7 +251,7 @@ defineExpose({ quote, addFiles, focus: () => input.value?.focus() })
         <div v-if="files.length" class="selected scroll">
           <div v-for="(file, i) of files" :key="i" class="selected-file">
             <Paperclip class="sm"/>
-            <span class="clip">{{ file.name }}</span><span class="muted">{{ sizeLabel(file.size) }}</span>
+            <span class="clip">{{ outgoingFilename(file) }}</span><span class="muted">{{ sizeLabel(file.size) }}</span>
             <button type="button" class="icon" aria-label="Убрать файл" :disabled="busy" @click="files.splice(i, 1)"><X class="sm"/></button>
           </div>
         </div>
