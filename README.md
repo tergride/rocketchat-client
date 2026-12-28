@@ -1,74 +1,84 @@
 # Rocket.Chat Client
 
-Самостоятельный клиент Rocket.Chat на Tauri и Vue для Windows, Linux, macOS и Android.
-Приложение использует собственный интерфейс и работает через API обычного Rocket.Chat
-и модифицированного Rocket.Chat FOSS. Для базовой переписки расширения FOSS не требуются.
+**English** · [Русский](README.ru.md)
 
-## Запуск
+An independent Rocket.Chat client for Windows, Linux, macOS, and Android, built with Tauri and Vue.
+The app has its own interface and connects to Rocket.Chat 9.1.x and
+[Rocket.Chat FOSS](https://github.com/tergride/rocketchat-foss) through the standard Rocket.Chat API.
+Compatibility with Rocket.Chat 8.x has only been checked against its source code.
 
-Для разработки используйте Node.js 24.x. Также поддерживаются 22.x от 22.18 и версии от 26.
-Нужны npm, Rust от 1.92 и
-[системные инструменты Tauri](https://v2.tauri.app/start/prerequisites/) для выбранной ОС.
-В каталоге проекта выполните
+[Get started](#get-started) · [Sign in and choose a language](#sign-in-and-choose-a-language) · [End-to-end encryption](#end-to-end-encryption) · [Build and test](#build-and-test) · [Android](#android)
+
+## Get started
+
+We recommend Node.js 24.x. You can also use Node.js 22.x starting at 22.18, or Node.js 26 and later.
+Install npm, Rust 1.92 or later, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system.
+
+Run these commands from the repository root.
 
 ```sh
 npm ci
 npm run desktop
 ```
 
-Язык можно выбрать на экране входа или в разделе **Настройки → Основные → Оформление → Язык интерфейса**.
-В режиме **Как в системе** для русскоязычной системы используется русский, для остальных — английский.
-Можно выбрать **Русский** или **English** вручную. Выбор применяется сразу ко всем аккаунтам на устройстве
-и сохраняется после выхода. Язык профиля Rocket.Chat и текст переписки остаются прежними.
+To try the client without an account, select **Open demo** on the welcome screen.
 
-На стартовом экране выберите **Открыть демо** для работы с примерами без учётной записи.
-Для входа укажите адрес рабочего пространства, например `https://chat.example.org/team`.
-Приложение проверит сервер и предложит вход по имени или почте и паролю.
-Второй фактор вводится по запросу сервера. Для внешних адресов требуется HTTPS.
-Вход через SSO не поддерживается.
+## Sign in and choose a language
 
-Доступны несколько аккаунтов, команды, каналы, обсуждения, личные сообщения, треды, реакции, вложения,
-поиск в комнате, черновики и очередь отправки. Локальная история и копии вложений
-ограничиваются в разделе **Настройки → Память**. Перед выходом можно независимо выбрать
-удаление данных и сброс настроек выбранного аккаунта.
+1. Enter your workspace address, such as `https://chat.example.org/team`. External addresses require HTTPS.
+2. Once the app verifies the address, enter your username or email and your password. The client does not support SSO.
+3. If the server requires a second factor, enter your verification code.
 
-Чтобы создать команду, выберите **Новый чат → Создать команду**. Её каналы открываются из меню
-комнаты. Начать обсуждение можно из меню сообщения или раздела **Обсуждения**. В закрытых комнатах
-учитываются настройки сквозного шифрования сервера. Для обмена ключами откройте
-**Меню комнаты → Сквозное шифрование**. Если сервер разрешает в зашифрованной комнате
-только открытые вложения, над полем ввода появится предупреждение. В этом режиме файлы
-и голосовые отправляются без E2EE, а подпись уходит отдельным зашифрованным сообщением.
-Если включены упоминания в E2EE, при вводе `@` или `#` клиент показывает, какие логины
-и названия каналов получит сервер для уведомлений.
+Choose a language on the sign-in screen or under **Settings → General → Appearance → Interface language**.
+**System default** selects Russian on systems set to Russian and English on all other systems.
+You can also select **Русский** or **English**. Your choice takes effect immediately across all accounts
+on the device and persists after sign-out. Your Rocket.Chat profile language and messages stay unchanged.
 
-На компьютере повторный запуск открывает существующее окно. В разделе **Настройки → Основные**
-можно включить сворачивание в системный трей при закрытии окна. Для выхода выберите
-**Завершить работу** в меню значка. В Linux пункт доступен при наличии системного индикатора.
-Для сохранения сессии в Linux нужна разблокированная служба Secret Service.
+## Messaging and storage
 
-## Сборка и проверки
+- Switch between accounts, send direct messages, post in channels, reply in threads, add reactions, and share attachments. You can search within each room. The client saves drafts and queues outgoing messages.
+- Select **New chat → Create team**. Open the team's channels from the room menu. Start a discussion from a message menu or the **Discussions** section.
+- Set limits for local history and cached attachments under **Settings → Storage**. When signing out, you can separately choose whether to delete local data and whether to reset settings for that account.
 
-| Команда | Результат |
+## End-to-end encryption
+
+In private rooms, the client follows the server's end-to-end encryption (E2EE) settings.
+Open **Room menu → End-to-end encryption** to exchange keys.
+
+- **Attachments.** If the server disables file encryption and allows unencrypted attachments, a warning appears above the message box. The client sends files and voice messages without E2EE and sends the caption as a separate encrypted message. If the server forbids unencrypted attachments, the client blocks the upload.
+- **Mentions.** When the server enables mentions in encrypted rooms, typing `@` or `#` shows which usernames and channel names the server will receive for notifications.
+
+## Background operation and notifications
+
+On desktop, launching the app again brings the existing window to the front.
+Under **Settings → General**, you can choose to minimize the app to the system tray when closing the window.
+To exit, select **Quit** from the tray menu. On Linux, this option requires a system tray indicator.
+Saving a session on Linux requires an unlocked Secret Service.
+
+Notifications rely on an active connection to the server.
+On Windows, use the installed app for [system notifications](https://v2.tauri.app/plugin/notification/).
+Click a notification while it is on screen to open the room.
+On Android, you can keep the connection open in the background. Notifications stop if Android stops the app.
+
+## Build and test
+
+| Command | Result |
 | --- | --- |
-| `npm run dev` | Демо в браузере через Vite. В режиме разработки разрешён доступ к локальному тестовому API |
-| `npm run check` | ESLint, проверка типов, сборка интерфейса и Vitest |
-| `npm run build` | Проверка типов и сборка интерфейса в `dist/` |
-| `npm run build:desktop` | Исполняемый файл для текущей ОС в `src-tauri/target/release/` без создания установщика |
-| `npm run build:windows` | Установщик NSIS для текущего пользователя Windows в `src-tauri/target/release/bundle/nsis/` |
-| `npm run build:linux` | Пакет Debian для текущей Linux-системы в `src-tauri/target/release/bundle/deb/` |
-| `npm test` | Тесты Vitest |
-| `npm run check:native` | Rustfmt, Clippy и тесты нативной части |
+| `npm run dev` | Serves the browser demo through Vite. Development mode allows access to a local test API |
+| `npm run check` | Runs ESLint, type checks, the UI build, and Vitest |
+| `npm run build` | Checks types and builds the UI in `dist/` |
+| `npm run build:desktop` | Builds an executable for the current OS in `src-tauri/target/release/` without an installer |
+| `npm run build:windows` | Builds a per-user Windows NSIS installer in `src-tauri/target/release/bundle/nsis/` |
+| `npm run build:linux` | Builds a Debian package for the current Linux system in `src-tauri/target/release/bundle/deb/` |
+| `npm test` | Runs Vitest |
+| `npm run check:native` | Runs Rustfmt, Clippy, and native tests |
 
-Для Android подготовьте JDK, Android SDK, NDK и цели Rust
-`aarch64-linux-android`, `armv7-linux-androideabi` и `x86_64-linux-android`.
-После настройки `JAVA_HOME`, `ANDROID_HOME` и `NDK_HOME` выполните `npm run android:init`
-один раз на новой рабочей копии. Команда генерирует проект Android и значки из `public/mark.svg`.
-Для запуска на устройстве используйте `npm run android`, для сборки тестового APK —
-`npm run build:android:debug`. Для распространения сборки `npm run build:android`
-требуется отдельная [подпись Android](https://v2.tauri.app/distribute/sign/android/).
+## Android
 
-Встроенные уведомления используют открытое соединение с сервером.
-В Windows для [системных уведомлений](https://v2.tauri.app/plugin/notification/) используйте установленное приложение.
-Для перехода в комнату нажмите на уведомление, пока оно видно на экране.
-На Android можно включить поддержку соединения в фоне. После остановки приложения
-системой этот режим перестаёт работать.
+Install a JDK, the Android SDK and NDK, and the Rust targets
+`aarch64-linux-android`, `armv7-linux-androideabi`, and `x86_64-linux-android`.
+Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME`, then run `npm run android:init` once per checkout.
+This generates the Android project and app icons from `public/mark.svg`.
+Run `npm run android` to launch the app on a device or `npm run build:android:debug` to build a debug APK.
+To distribute a release built with `npm run build:android`, configure
+[Android signing](https://v2.tauri.app/distribute/sign/android/).
