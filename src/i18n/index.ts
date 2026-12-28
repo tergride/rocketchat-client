@@ -33,7 +33,7 @@ export function t(key: TextKey, params?: Record<string, string | number>) {
   return params ? i18n.global.t(key, params) : i18n.global.t(key)
 }
 
-export function quantity(key: 'common.participants' | 'common.replies', count: number) {
+export function quantity(key: 'common.participants' | 'common.replies' | 'chat.toLatestCount', count: number) {
   return i18n.global.t(key, count)
 }
 

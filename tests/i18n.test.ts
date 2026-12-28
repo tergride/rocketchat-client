@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'vitest'
 import { catalogs } from '../src/i18n/catalog'
-import { i18n, language, resolveLanguage, storedText, t } from '../src/i18n'
+import { i18n, language, quantity, resolveLanguage, storedText, t } from '../src/i18n'
 import { preferences } from '../src/storage/preferences'
 import { fullTime, participants, previewLabel, replies, sizeLabel } from '../src/ui/shared/format'
 import { preview } from '../src/domain/history'
@@ -26,7 +26,7 @@ test('both local catalogs cover the same keys, parameters and plural variants wi
     for (const locale of ['en', 'ru'] as const) {
       const value = (locale === 'en' ? en : ru)[key]!
       const variants = value.split('|')
-      const plural = ['common.participants', 'common.replies'].includes(key)
+      const plural = ['common.participants', 'common.replies', 'chat.toLatestCount'].includes(key)
       expect(variants, key).toHaveLength(plural ? locale === 'ru' ? 3 : 2 : 1)
       for (const part of variants) {
         expect(part.trim(), key).not.toBe('')
@@ -59,11 +59,14 @@ test('dates, units and grammatical forms follow the active language', () => {
   expect([0, 1, 2, 5, 11, 21, 22, 111].map(replies)).toEqual([
     '0 ответов', '1 ответ', '2 ответа', '5 ответов', '11 ответов', '21 ответ', '22 ответа', '111 ответов',
   ])
+  expect(quantity('chat.toLatestCount', 22)).toContain('22 новых сообщения')
+  expect(quantity('chat.toLatestCount', 11)).toContain('11 новых сообщений')
   expect(participants(2)).toBe('2 участника')
   expect(sizeLabel(1536)).toBe('1,5 КБ')
   language.value = 'en'
   expect(fullTime(time)).toContain('January')
   expect([0, 1, 2, 21].map(replies)).toEqual(['0 replies', '1 reply', '2 replies', '21 replies'])
+  expect(quantity('chat.toLatestCount', 1)).toContain('1 new message')
   expect(participants(1)).toBe('1 member')
   expect(sizeLabel(1536)).toBe('1.5 KB')
 })

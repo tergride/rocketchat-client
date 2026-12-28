@@ -3,7 +3,7 @@ import { t } from '@/i18n'
 import { applyLanguage } from './i18n'
 import LanguageSelect from './ui/features/settings/LanguageSelect.vue'
 import { ActionButton, IconButton, Spinner } from '@/ui/components'
-import { onMounted, onBeforeUnmount, watchEffect, computed } from 'vue'
+import { onMounted, onBeforeUnmount, watch, watchEffect, computed } from 'vue'
 import { LockKeyhole, Plus, X } from '@lucide/vue'
 import { useClient } from '@/ui/composables/useClient'
 import { useMediaQuery } from './ui/composables/useMediaQuery'
@@ -26,7 +26,10 @@ useAndroidBack(() => !!ws.value?.state.panel && (!app.ui.compact || app.ui.mobil
 const locked = computed(() => app.selected?.status === 'locked' ? app.selected.identity : undefined)
 const dark = useMediaQuery('(prefers-color-scheme: dark)')
 const compact = useMediaQuery('(max-width: 760px)')
-watchEffect(() => { app.ui.compact = compact.value })
+watch(compact, (narrow, previous) => {
+  if (narrow && previous === false && ws.value?.room) app.ui.mobileRoom = true
+  app.ui.compact = narrow
+}, { immediate: true })
 watchEffect(() => {
   const preferred = app.preferences.theme
   document.documentElement.dataset.theme = preferred === 'system' ? dark.value ? 'dark' : 'light' : preferred

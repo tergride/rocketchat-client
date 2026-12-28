@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { t } from '@/i18n'
-import { ActionButton, IconButton, Spinner, TextDivider } from '@/ui/components'
+import { quantity, t } from '@/i18n'
+import { ActionButton, CountBadge, IconButton, Spinner, TextDivider } from '@/ui/components'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ArrowDown, ArrowUp, CloudOff, Hash, LockKeyhole, RefreshCw, UploadCloud } from '@lucide/vue'
 import type { Message } from '@/domain/model'
@@ -32,10 +32,11 @@ const sync = computed(() => ws.feeds.sync.get(rid))
 const range = shallowRef(ws.feeds.position(rid, thread)?.range)
 const isolated = ref('')
 const oldest = computed(() => sync.value?.more ? sync.value.oldest : undefined)
+const belongs = (m: Message) => thread ? m.thread === thread : inTimeline(m)
 const messages = computed(() => {
   const view = range.value
   return ws.feeds.get(rid).filter(m => {
-    if (thread ? m.thread !== thread : !inTimeline(m)) return false
+    if (!belongs(m)) return false
     if (view) return m.time >= view.from && (!view.next || m.time <= view.to)
     if (thread) return !ws.online || !ws.state.threadMore || m.time >= ws.state.threadOldest || m.id === isolated.value
     return !ws.online || !oldest.value || m.time >= oldest.value || m.id === isolated.value
@@ -44,6 +45,28 @@ const messages = computed(() => {
 const list = ref<HTMLElement>()
 const { total, vMeasure, rendered, newer, pagingAnchor, retain, include, updateViewport, atEnd, firstVisible, scrollOffset } =
   useTimelineScroll(messages, range, scroller, list, rows)
+// The last row of a search result can be far behind the live tail.
+const readingFrom = shallowRef<{ time: number; ids: Set<string> }>()
+watch(bottom, atLatest => {
+  if (atLatest) { readingFrom.value = undefined; return }
+  const feed = ws.feeds.get(rid)
+  const time = Math.max(feed.findLast(belongs)?.time ?? 0, (thread ? ws.root?.replyTime : room.value?.lastTime) ?? 0)
+  const ids = new Set<string>()
+  for (let i = feed.length - 1; i >= 0 && feed[i]!.time >= time; i--) ids.add(feed[i]!.id)
+  readingFrom.value = { time, ids }
+}, { flush: 'sync' })
+const arrivals = computed(() => {
+  const edge = readingFrom.value
+  if (!edge || locked.value) return 0
+  const feed = ws.feeds.get(rid)
+  let count = 0
+  for (let i = feed.length - 1; i >= 0; i--) {
+    const m = feed[i]!
+    if (m.time < edge.time) break
+    if (belongs(m) && !m.system && m.author.id !== ws.user.id && !edge.ids.has(m.id)) count++
+  }
+  return count
+})
 const pending = computed(() => ws.state.queue.filter(item => item.rid === rid && (thread ? item.thread === thread : !item.thread || item.mirror)))
 const seeking = ref(false)
 const loading = computed(() => !!pagingAnchor.value || seeking.value || (thread ? ws.state.threadLoading : ws.feeds.loading.has(rid)))
@@ -120,7 +143,9 @@ function remember() {
   ws.feeds.remember(rid, thread, { ...first, range: range.value })
 }
 
+let latestRequest = 0
 function toBottom(explicit = false) {
+  latestRequest++
   pageOnScroll = false
   if (explicit) visited.value = true
   range.value = undefined
@@ -136,6 +161,11 @@ function toBottom(explicit = false) {
     }
     markRead()
   })
+}
+
+function returnToLatest() {
+  scroller.value?.focus({ preventScroll: true })
+  toBottom(true)
 }
 
 async function extendRange(direction: 'older' | 'newer') {
@@ -216,6 +246,7 @@ async function shift(direction: 'older' | 'newer') {
   if (loading.value || scrolling || !scroller.value || !room.value) return
   const el = scroller.value
   pageOnScroll = false
+  const request = latestRequest
   const anchor = firstVisible()
   pagingAnchor.value = anchor?.mid ?? ''
   scrolling = true
@@ -229,13 +260,13 @@ async function shift(direction: 'older' | 'newer') {
       else await ws.run(() => ws.feeds.older(room.value!))
     }
     await nextTick()
-    if (!scroller.value) return
+    if (!scroller.value || request !== latestRequest) return
     // Prepending moves the old first message and may remove its date divider.
     // Keep the original anchor until newly mounted rows have reported their sizes.
     let stable = 0
     for (let pass = 0; anchor && pass < 10 && stable < 3; pass++) {
       if (pass) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-      if (scroller.value !== el) return
+      if (scroller.value !== el || request !== latestRequest) return
       const top = scrollOffset(el, anchor)
       if (top === undefined) continue
       stable = Math.abs(el.scrollTop - top) < 1 ? stable + 1 : 0
@@ -247,6 +278,7 @@ async function shift(direction: 'older' | 'newer') {
     pagingAnchor.value = ''
     scrolling = false
     seeking.value = false
+    if (request !== latestRequest) restore()
   }
   if (anchor && rows.has(anchor.mid)) {
     bottom.value = false
@@ -260,6 +292,10 @@ let pageOnScroll = false
 function pointerScroll() {
   pageOnScroll = false
   userMoved = true
+}
+
+function onScrollKey(event: KeyboardEvent) {
+  if (['ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) userScroll()
 }
 
 function userScroll() {
@@ -428,11 +464,11 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
     <div v-else-if="ws.feeds.stale.has(rid)" class="banner">{{ t('chat.unverified') }} <button class="link" @click="ws.feeds.refresh(rid)"><RefreshCw class="sm"/> {{ t('chat.refresh') }}</button></div>
     <div v-if="offerUnread" class="unread-actions">
       <button class="link" :disabled="loading" @click="goToUnread"><Spinner v-if="seeking" class="sm"/><ArrowUp v-else class="sm"/> {{ t('chat.firstUnread') }}</button>
-      <button class="link" :disabled="loading" @click="toBottom(true)">{{ t('chat.latest') }}</button>
+      <button class="link" :disabled="loading" @click="returnToLatest">{{ t('chat.latest') }}</button>
     </div>
     <div class="timeline-wrap grow">
-      <div ref="scroller" class="timeline scroll" role="log" :aria-label="thread ? t('chat.replies') : t('chat.timeline')" tabindex="0" @scroll.passive="onScroll"
-        @wheel.passive="userScroll" @pointerdown="pointerScroll" @touchmove.passive="userScroll" @keydown.self="userScroll">
+      <div ref="scroller" class="timeline scroll" role="log" :aria-live="bottom ? 'polite' : 'off'" :aria-label="thread ? t('chat.replies') : t('chat.timeline')" tabindex="0" @scroll.passive="onScroll"
+        @wheel.passive="userScroll" @pointerdown="pointerScroll" @touchmove.passive="userScroll" @keydown.self="onScrollKey">
         <div ref="body" class="messages">
           <template v-if="thread && ws.root">
             <MessageRow :ws="ws" :message="ws.root" root @quote="quote"/>
@@ -476,7 +512,10 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
           <QueueItem v-for="post of newer ? [] : pending" :key="post.id" :ws="ws" :post="post"/>
         </div>
       </div>
-      <IconButton v-if="!bottom" class="down" :label="t('chat.toLatest')" :disabled="seeking" @click="toBottom(true)"><ArrowDown/></IconButton>
+      <IconButton v-if="!bottom" class="down" :disabled="seeking" @click="returnToLatest"
+        :label="arrivals ? quantity('chat.toLatestCount', arrivals) : t('chat.toLatest')">
+        <ArrowDown/><CountBadge v-if="arrivals" :count="arrivals" aria-hidden="true"/>
+      </IconButton>
     </div>
     <Composer ref="composer" :ws="ws" :thread="thread" @sent="nextTick(() => toBottom(true))" @edit-last="editLast" />
   </div>
@@ -502,9 +541,13 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
 .unread::before,.unread::after { background: var(--accent-line); }
 .banner { font-size: var(--text-caption); display: flex; padding: var(--space-8) var(--space-12); align-items: center;
   justify-content: center; gap: var(--space-8); background: var(--warn-bg); color: var(--warn); flex-wrap: wrap; }
-.down { z-index: 3; position: absolute; right: var(--gutter); bottom: 8px; background: var(--canvas);
+.down { z-index: 3; position: absolute; right: var(--gutter); bottom: var(--space-8); background: var(--canvas);
   border: var(--border-line); box-shadow: var(--shadow);
-  color: var(--accent-text); width: var(--room-symbol); height: var(--room-symbol); border-radius: var(--radius-surface); }
+  color: var(--accent-text); width: auto; min-width: var(--room-symbol); height: var(--room-symbol);
+  padding: 0 var(--space-8); gap: var(--space-4); border-radius: var(--radius-surface); }
+@media (pointer: coarse) {
+  .down { min-width: var(--control-lg); height: var(--control-lg); }
+}
 .drop { position: absolute; z-index: 6; inset: var(--space-10);
   background: color-mix(in srgb,var(--accent-bg) 92%, transparent); display: flex; align-items: center;
   justify-content: center; gap: var(--space-10); color: var(--accent-text); border: 2px dashed var(--accent-line);

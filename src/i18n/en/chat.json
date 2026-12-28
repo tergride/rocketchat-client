@@ -73,6 +73,7 @@
   "first": "Be the first to write.",
   "newMessages": "New messages",
   "newer": "Show newer messages",
+  "toLatestCount": "Go to latest messages, {count} new message | Go to latest messages, {count} new messages",
   "toLatest": "Go to latest messages",
   "unfollow": "Unfollow thread",
   "follow": "Follow thread",
