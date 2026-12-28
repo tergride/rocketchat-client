@@ -3,7 +3,7 @@ import { AccountStorage, DeviceStorage } from '../src/storage/database'
 import { Credentials } from '../src/storage/secure'
 import { expect, test, vi } from 'vitest'
 import { Workspace } from '../src/app/sessions/workspace'
-import { attachment, invalidateDownloads } from '../src/app/messages/media'
+import { attachment, invalidateDownloads, saveAttachment } from '../src/app/messages/media'
 import { DemoClient, demoServer } from '../src/demo/workspace'
 import type { Attachment, Page } from '../src/domain/model'
 import { accountDefaults, defaults } from '../src/domain/settings'
@@ -85,6 +85,96 @@ test('clearing one media category detaches its pending download only for that se
   await expect(fresh).resolves.toBe(replacement)
   ws.stop()
   second.stop()
+})
+
+test('sync after two offline restarts reconciles deletions as well as edited messages', async () => {
+  const key = crypto.randomUUID()
+  const db = new DeviceStorage(key)
+  const disk = new AccountStorage(db, key, await new Credentials(key).encryptionKey(true))
+  const state = { rid: 'general', viewed: Date.now(), since: 500, more: false, oldest: 100 }
+  const original = message('edited', { time: 100, updated: 100 })
+  await disk.saveChanges(state, [original, message('removed', { time: 200 })])
+  for (let restart = 0; restart < 2; restart++) {
+    await db.close()
+    const { ws } = workspace(disk)
+    try {
+      ws.state.connection = 'offline'
+      await ws.feeds.restore()
+      await ws.feeds.load(state.rid, true)
+      expect(ws.messages.map(m => m.id)).toEqual(['edited', 'removed'])
+      if (!restart) continue
+      const changes = vi.spyOn(ws.client, 'changes').mockResolvedValue({
+        updated: [{ ...original, updated: 900, text: 'revision' }], deleted: ['removed'],
+      })
+      ws.state.connection = 'live'
+      await ws.feeds.refresh(state.rid)
+      expect(changes).toHaveBeenCalledWith(state.rid, state.since)
+      expect(ws.messages.map(m => m.text)).toEqual(['revision'])
+    } finally { ws.stop() }
+  }
+  await db.close()
+  expect((await disk.messagePage(state.rid)).messages.map(m => m.text)).toEqual(['revision'])
+  await db.close()
+})
+
+test('a failed cache checkpoint keeps a newer reading position and reports storage trouble', async () => {
+  const key = crypto.randomUUID()
+  const db = new DeviceStorage(key)
+  const disk = new AccountStorage(db, key, await new Credentials(key).encryptionKey(true))
+  const { ws, notice } = workspace(disk)
+  try {
+    const write = deferred<void>()
+    vi.spyOn(disk, 'saveChanges').mockReturnValueOnce(write.promise)
+    const previous = { rid: 'general', viewed: 1, since: 500, oldest: 120, more: true }
+    ws.feeds.sync.set('general', previous)
+    const pending = ws.feeds.apply('general', { updated: [message('recent')], deleted: [] },
+      { ...previous, since: 900, more: false })
+    ws.feeds.remember('general', undefined, { mid: 'recent', top: -23 })
+    const quota = new DOMException('Write rejected', 'QuotaExceededError')
+    write.reject(quota)
+    await expect(pending).rejects.toBe(quota)
+    expect(ws.feeds.sync.get('general')).toMatchObject(previous)
+    expect(ws.feeds.position('general')).toMatchObject({ mid: 'recent', top: -23 })
+    expect(notice).toHaveBeenCalledWith('errors.saveData')
+  } finally {
+    ws.feeds.reset('general')
+    ws.stop()
+    await db.close()
+  }
+})
+
+test('closing a protected room prevents saving a previously loaded attachment', async () => {
+  const { ws } = workspace()
+  const file: Attachment = {
+    type: 'image/png', name: 'a.png', size: 2, kind: 'image', url: '/a.png',
+    encryption: { key: {}, iv: '', hash: '' },
+  }
+  ws.room!.encrypted = true
+  ws.room!.keyState = 'waiting'
+  await expect(saveAttachment(ws, 'general', file, new Blob(['ok']))).rejects.toMatchObject({ reason: 'denied' })
+  ws.stop()
+})
+
+test('clearing media during cache persistence cancels the completed download', async () => {
+  const key = crypto.randomUUID()
+  const db = new DeviceStorage(key)
+  const disk = new AccountStorage(db, key, await new Credentials(key).encryptionKey(true))
+  const { ws } = workspace(disk)
+  try {
+    const writing = deferred<void>()
+    vi.spyOn(disk, 'media').mockResolvedValue(undefined)
+    vi.spyOn(ws.client, 'asset').mockResolvedValue(new Blob(['ok']))
+    const saving = vi.spyOn(disk, 'saveMedia').mockReturnValue(writing.promise)
+    const file: Attachment = { type: 'image/png', name: 'a.png', size: 2, kind: 'image', url: '/a.png' }
+    const result = attachment(ws, 'general', file, false)
+    await vi.waitFor(() => expect(saving).toHaveBeenCalledOnce())
+    invalidateDownloads(ws, 'media')
+    writing.resolve()
+    await expect(result).rejects.toMatchObject({ reason: 'cancel' })
+  } finally {
+    ws.stop()
+    await db.close()
+  }
 })
 
 test('offline search and thread replies use older cached pages without loading the entire room', async () => {

@@ -23,6 +23,7 @@ export class Feeds {
   readonly stale = shallowReactive(new Set<string>())
   private readonly earlier = shallowReactive(new Map<string, HistoryKey>())
   private tombstones = new Map<string, Set<string>>()
+  private readonly pages = new Map<string, Promise<void>>()
   private tasks = new Map<string, Promise<void>>()
   private generation = new Map<string, number>()
   private timer?: ReturnType<typeof setTimeout>
@@ -152,7 +153,8 @@ export class Feeds {
   }
 
   async apply(rid: string, changes: Changes, next?: RoomSync) {
-    if (!this.allowed(rid, this.generation.get(rid) ?? 0)) return
+    const epoch = this.generation.get(rid) ?? 0
+    if (!this.allowed(rid, epoch)) return
     const blocked = this.tombstones.get(rid) ?? new Set<string>()
     for (const id of changes.deleted) blocked.add(id)
     this.tombstones.set(rid, blocked)
@@ -170,13 +172,23 @@ export class Feeds {
       const changed = result.filter(m => old.get(m.id) !== m)
       await this.persist(rid, changed, changes.deleted)
     } catch (error) {
-      if (this.sync.get(rid)?.since === next?.since) this.sync.set(rid, before)
+      const current = this.sync.get(rid)
+      if (next && current && this.allowed(rid, epoch) && current.since === next.since) {
+        this.sync.set(rid, { ...before, positions: current.positions, viewed: current.viewed })
+      }
       throw error
     }
   }
 
-  refresh(rid: string) {
+  refresh(rid: string): Promise<void> {
     this.backlog.delete(rid)
+    // A refresh must see the cursor committed by an in-flight history page.
+    const page = this.pages.get(rid)
+    if (page) {
+      const epoch = this.generation.get(rid) ?? 0
+      const resume = () => this.allowed(rid, epoch) ? this.refresh(rid) : undefined
+      return page.then(resume, resume)
+    }
     const previous = this.tasks.get(rid)
     if (previous) return previous
     const task = this.update(rid).finally(() => {
@@ -271,32 +283,42 @@ export class Feeds {
 
   async older(room: Room) {
     const rid = room.id
-    if (this.loading.has(rid)) return
+    if (this.loading.has(rid)) return this.pages.get(rid)
+    this.loading.add(rid)
+    const page = this.loadOlder(room).finally(() => {
+      if (this.pages.get(rid) !== page) return
+      this.pages.delete(rid)
+      this.loading.delete(rid)
+    })
+    this.pages.set(rid, page)
+    return page
+  }
+
+  private async loadOlder(room: Room) {
+    const rid = room.id
     const epoch = this.generation.get(rid) ?? 0
+    if (!this.allowed(rid, epoch)) return
     const beforePage = this.earlier.get(rid)
     if (beforePage) {
-      this.loading.add(rid)
-      try { await this.restorePage(rid, epoch, beforePage) }
-      finally { if (this.allowed(rid, epoch)) this.loading.delete(rid) }
-      return
+      await this.restorePage(rid, epoch, beforePage)
+      if (!this.allowed(rid, epoch)) return
+      const cursor = this.cursor(rid)
+      if (!cursor.more || !cursor.oldest || beforePage.time > cursor.oldest) return
     }
     if (!this.io.online()) return
     // A search hit or an edit may be much older than the contiguous history window.
     const { oldest: before, oldestOffset: offset } = this.cursor(rid)
-    this.loading.add(rid)
-    try {
-      const page = offset ? await this.io.client.history(room, before, offset) : await this.io.client.history(room, before)
-      if (!this.allowed(rid, epoch)) return
-      const oldest = oldestTime(page.messages) ?? before
-      // Include the boundary again so replies with the same millisecond are not skipped.
-      // Only a full page of equal timestamps needs a nonzero offset.
-      const tied = before !== undefined && oldest === before && page.messages.length > 0
-      const seen = tied && offset ? new Set(this.get(rid).map(message => message.id)) : undefined
-      const more = page.more && oldest !== undefined && (!before || oldest < before ||
-        tied && (!seen || page.messages.some(message => !seen.has(message.id))))
-      const oldestOffset = tied && more ? (offset ?? 0) + page.messages.length : undefined
-      await this.apply(rid, { updated: page.messages, deleted: [] }, { ...this.cursor(rid), oldest, oldestOffset, more })
-    } finally { this.loading.delete(rid) }
+    const page = offset ? await this.io.client.history(room, before, offset) : await this.io.client.history(room, before)
+    if (!this.allowed(rid, epoch)) return
+    const oldest = oldestTime(page.messages) ?? before
+    // Include the boundary again so replies with the same millisecond are not skipped.
+    // Only a full page of equal timestamps needs a nonzero offset.
+    const tied = before !== undefined && oldest === before && page.messages.length > 0
+    const seen = tied && offset ? new Set(this.get(rid).map(message => message.id)) : undefined
+    const more = page.more && oldest !== undefined && (!before || oldest < before ||
+      tied && (!seen || page.messages.some(message => !seen.has(message.id))))
+    const oldestOffset = tied && more ? (offset ?? 0) + page.messages.length : undefined
+    await this.apply(rid, { updated: page.messages, deleted: [] }, { ...this.cursor(rid), oldest, oldestOffset, more })
   }
 
   background() {
@@ -329,6 +351,7 @@ export class Feeds {
     this.backlog.delete(rid)
     this.generation.set(rid, (this.generation.get(rid) ?? 0) + 1)
     this.tasks.delete(rid)
+    this.pages.delete(rid)
     this.loading.delete(rid)
     this.messages.delete(rid)
     this.earlier.delete(rid)
@@ -342,7 +365,7 @@ export class Feeds {
     clearTimeout(this.timer)
     this.processing = false
     this.backlog.clear()
-    for (const rid of new Set([...this.sync.keys(), ...this.messages.keys(), ...this.tasks.keys()])) this.reset(rid)
+    for (const rid of new Set([...this.sync.keys(), ...this.messages.keys(), ...this.tasks.keys(), ...this.pages.keys()])) this.reset(rid)
   }
 
   stop() {

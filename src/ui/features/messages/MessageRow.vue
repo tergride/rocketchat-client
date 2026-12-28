@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t, storedText } from '@/i18n'
 import { DialogFrame, FormActions, IconButton, Menu, MenuItem, Notice } from '@/ui/components'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   Copy, Ellipsis, Link2, LockKeyhole, MessageSquare, MessagesSquare, Pencil,
   Pin, PinOff, Quote, Star, Trash2,
@@ -23,7 +23,7 @@ import ThreadFollowButton from './ThreadFollowButton.vue'
 const app = useClient()
 
 const props = defineProps<{ ws: Workspace; message: Message; grouped?: boolean; thread?: boolean; root?: boolean }>()
-const emit = defineEmits<{ quote: [message: Message] }>()
+const emit = defineEmits<{ quote: [message: Message]; retain: [active: boolean] }>()
 const own = computed(() => props.message.author.id === props.ws.user.id)
 const locked = computed(() => props.message.encrypted && !props.message.unlocked)
 const editable = computed(() => own.value && !locked.value && !props.message.system)
@@ -32,6 +32,7 @@ const editing = ref(false)
 const confirming = ref(false)
 const busy = ref(false)
 const text = ref('')
+watch(() => editing.value || confirming.value, active => emit('retain', active))
 
 function edit() {
   if (props.ws.server.readOnly) return

@@ -35,7 +35,10 @@ export class ClientError extends Error {
 
 export function problem(error: unknown) {
   if (error instanceof ClientError) return error
-  if (error instanceof DOMException && error.name === 'AbortError') return new ClientError('cancel')
+  if (error instanceof DOMException) {
+    if (error.name === 'AbortError') return new ClientError('cancel')
+    if (error.name === 'QuotaExceededError') return new ClientError('storage', 'errors.saveData')
+  }
   switch (error) {
     case 'file-too-large':
     case 'response-too-large': return new ClientError('large')

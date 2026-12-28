@@ -22,6 +22,24 @@ async function setup() {
 afterEach(async () => { await Promise.all(devices.splice(0).map(db => db.close())) })
 
 describe('account records', () => {
+  it('restores per-room sync checkpoints for only the active account after a restart', async () => {
+    const { db, alice, bob, key } = await setup()
+    const first = { rid: 'general', viewed: 100, since: 500, more: true, oldest: 50, oldestOffset: 3,
+      positions: [{ mid: 'm', top: -25 }, { mid: 'reply', thread: 'm', top: -5 }] }
+    const second = { rid: 'private', viewed: 200, since: 900, more: false }
+    await alice.saveChanges(first, [])
+    await alice.saveChanges(second, [])
+    await bob.saveChanges({ ...first, since: 1 }, [])
+    await db.close()
+    const restored = new AccountStorage(db, alice.account, key)
+    const checkpoints = await restored.syncData()
+    expect(checkpoints).toHaveLength(2)
+    expect(checkpoints).toEqual(expect.arrayContaining([first, second]))
+    await restored.forgetRoom(first.rid)
+    expect(await restored.syncData()).toEqual([second])
+    expect(await bob.syncData()).toEqual([{ ...first, since: 1 }])
+  })
+
   it('only restores an Android notification in the original account with the matching notice id', async () => {
     const { db, alice, bob, key } = await setup()
     const ticket = await alice.noticeTicket(73, 'private-room', 'reply-id')

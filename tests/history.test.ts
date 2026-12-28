@@ -177,6 +177,44 @@ describe('room history synchronization', () => {
     expect(feeds.get(active.id).map(m => m.id)).toEqual(['preserved'])
   })
 
+  it('keeps the pagination boundary when synchronization starts during an older page', async () => {
+    let finish!: (page: Page) => void
+    const pending = new Promise<Page>(resolve => { finish = resolve })
+    const changes = vi.fn(async () => ({ updated: [], deleted: [] }))
+    const { feeds, active } = setup({ history: () => pending, changes })
+    feeds.messages.set(active.id, [message('recent', { time: 800 })])
+    feeds.sync.set(active.id, { rid: active.id, viewed: 1, since: 500, oldest: 800, more: true })
+    const older = feeds.older(active)
+    const refresh = feeds.refresh(active.id)
+    await Promise.resolve()
+    expect(changes).not.toHaveBeenCalled()
+    finish({ messages: [message('previous', { time: 200 })], more: false })
+    await Promise.all([older, refresh])
+    expect(changes).toHaveBeenCalledOnce()
+    expect(feeds.sync.get(active.id)).toMatchObject({ oldest: 200, more: false })
+    expect(feeds.loading.has(active.id)).toBe(false)
+  })
+
+  it('cannot release the loading state of a reopened room through an obsolete page', async () => {
+    let finish!: (page: Page) => void
+    let finishNew!: (page: Page) => void
+    const old = new Promise<Page>(resolve => { finish = resolve })
+    const fresh = new Promise<Page>(resolve => { finishNew = resolve })
+    const { feeds, active } = setup({
+      history: vi.fn().mockReturnValueOnce(old).mockReturnValueOnce(fresh),
+      changes: async () => ({ updated: [], deleted: [] }),
+    })
+    const previous = feeds.older(active)
+    feeds.reset(active.id)
+    const current = feeds.refresh(active.id)
+    finish({ messages: [message('obsolete')], more: false })
+    await previous
+    expect(feeds.loading.has(active.id)).toBe(true)
+    finishNew({ messages: [message('new')], more: false })
+    await current
+    expect(feeds.get(active.id).map(item => item.id)).toEqual(['new'])
+  })
+
   it('discards late history after a room is revoked even if it is opened again', async () => {
     let finish!: (page: Page) => void
     const waiting = new Promise<Page>(resolve => { finish = resolve })

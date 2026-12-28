@@ -119,6 +119,12 @@ export class DeviceStorage {
   }
 
   async group(key: string) { return (await this.db()).getAllFromIndex('meta', 'group', key) }
+  async syncEntries(account: string) {
+    // Checkpoints are grouped by room. Read only their metadata before opening this account's records.
+    const entries = await (await this.db()).getAllFromIndex('meta', 'kind', 'sync')
+    return entries.filter(row => row.account === account)
+  }
+
   async historyPage(group: string, before?: HistoryKey, count = 160) {
     const db = await this.db()
     const tx = db.transaction('meta')
@@ -243,8 +249,8 @@ export class AccountStorage {
     return unseal<T>(this.key, id, data)
   }
 
-  private async all<T>(kind: EntryKind, rid = '') {
-    const rows = await this.db.group(this.id(kind, rid))
+  private async all<T>(kind: 'draft' | 'post' | 'sync') {
+    const rows = kind === 'sync' ? await this.db.syncEntries(this.account) : await this.db.group(this.id(kind, ''))
     const result: T[] = []
     for (let i = 0; i < rows.length; i += 100) {
       const batch = rows.slice(i, i + 100)

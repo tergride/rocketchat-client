@@ -40,7 +40,7 @@ async function load(auto = false) {
     const rules = app.preferences.loading[(await deviceStatus()).network]
     if (closed) return
     if (auto && (props.compact || !canDownload(rules, file.kind, file.size))) {
-      blob = await cachedAttachment(props.ws, props.rid, file)
+      if (file.kind !== 'document') blob = await cachedAttachment(props.ws, props.rid, file)
       if (!blob && file.thumb && rules.thumbnail) {
         const small = await thumbnail(props.ws, props.rid, file, rules.thumbnail).catch(() => undefined)
         if (small && !closed) preview.value = URL.createObjectURL(small)

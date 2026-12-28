@@ -14,15 +14,21 @@ export function invalidateDownloads(ws: Workspace, kind: Attachment['kind'] | 'm
   else requests.get(ws)?.delete(kind)
 }
 
-async function openFile(ws: Workspace, rid: string, file: Attachment, data: Blob) {
+function checkAccess(ws: Workspace, rid: string, file: Attachment) {
   const room = ws.findRoom(rid)
-  if (ws.closedSession || !room) throw new ClientError('denied')
+  if (ws.closedSession || !room || file.encryption && room.keyState !== 'ready') throw new ClientError('denied')
+}
+
+async function openFile(ws: Workspace, rid: string, file: Attachment, data: Blob) {
+  checkAccess(ws, rid, file)
   if (!file.encryption) return data
-  if (room.keyState !== 'ready') throw new ClientError('denied')
-  return decryptFile(data, file.type, file.encryption)
+  const decrypted = await decryptFile(data, file.type, file.encryption)
+  checkAccess(ws, rid, file)
+  return decrypted
 }
 
 export async function cachedAttachment(ws: Workspace, rid: string, file: Attachment) {
+  checkAccess(ws, rid, file)
   const data = await ws.disk?.media(rid, file.url, false)
   if (data) return openFile(ws, rid, file, data)
 }
@@ -35,15 +41,16 @@ export async function attachment(ws: Workspace, rid: string, file: Attachment, a
 const maxDownload = (ws: Workspace, file: Attachment) => Math.max(128 * MB, file.size, ws.server.maxFile)
 
 export async function saveAttachment(ws: Workspace, rid: string, file: Attachment, loaded?: Blob) {
-  if (ws.closedSession || !ws.findRoom(rid)) throw new ClientError('denied')
+  checkAccess(ws, rid, file)
   const native = isTauri() && !file.encryption && ws.online && ws.client.saveAsset
   if (!loaded && native && (file.size >= 16 * MB || !file.size)) {
     const cached = await cachedAttachment(ws, rid, file)
+    checkAccess(ws, rid, file)
     if (cached) return saveFile(cached, file.name)
-    if (ws.closedSession || !ws.findRoom(rid)) throw new ClientError('denied')
     return native.call(ws.client, file.url, maxDownload(ws, file), fileName(file.name))
   }
   const data = loaded ?? await attachment(ws, rid, file, false)
+  checkAccess(ws, rid, file)
   return saveFile(data, file.name)
 }
 
@@ -64,7 +71,7 @@ export async function thumbnail(ws: Workspace, rid: string, file: Attachment, li
 }
 
 async function download(ws: Workspace, rid: string, file: Attachment, auto: boolean, limitMB: number) {
-  if (!ws.findRoom(rid) || ws.closedSession) throw new ClientError('denied')
+  checkAccess(ws, rid, file)
   const groups = requests.get(ws) ?? new Map<Attachment['kind'], DownloadGroup>()
   requests.set(ws, groups)
   const inflight = groups.get(file.kind) ?? new Map<string, Promise<Blob>>()
@@ -81,6 +88,7 @@ async function download(ws: Workspace, rid: string, file: Attachment, auto: bool
   const request = ws.client.asset(file.url, maxBytes).then(async data => {
     if (!active()) throw new ClientError('cancel')
     await ws.disk?.saveMedia(rid, file.url, file.kind, data).catch(() => undefined)
+    if (!active()) throw new ClientError('cancel')
     return data
   }).finally(() => inflight.delete(key))
   inflight.set(key, request)
