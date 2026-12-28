@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assetPath, externalLink, messageUrl, roomLink, serverUrl, socketUrl } from '../src/rocket/urls'
+import { assetPath, externalLink, messageUrl, roomLink, serverUrl, socketUrl } from '../src/domain/urls'
 import { spans } from '../src/domain/markup'
 import { room } from './fixtures'
 
@@ -32,7 +32,7 @@ describe('workspace boundary', () => {
   it('treats markup and non-web URLs as text and leaves links to quotes visible', () => {
     expect(externalLink('javascript:void(0)')).toBe('')
     expect(externalLink('https://person@example.invalid')).toBe('')
-    const data = spans('[ ](' + base + '/group/group?msg=42) [text](file:///a) <b>текст</b>')
+    const data = spans('[ ](' + base + '/group/group?msg=42) [text](file:///a) <b>текст</b>', 'Цитата')
     expect(data.filter(s => s.type === 'link')).toEqual([{ type: 'link', value: 'Цитата', href: base + '/group/group?msg=42' }])
     expect(data.at(-1)?.value).toContain('<b>текст</b>')
   })

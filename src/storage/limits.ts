@@ -1,6 +1,6 @@
 import type { MediaKind } from '../domain/model'
 import { MB, day, type Preferences } from '../domain/settings'
-import { ClientError } from '../rocket/errors'
+import { ClientError } from '../domain/errors'
 
 export type EntryKind = 'rooms' | 'message' | 'sync' | 'draft' | 'post' | 'copy' | 'media'
 export interface Metadata {
@@ -43,10 +43,15 @@ export function summarize(entries: Metadata[]) {
 
 export function eviction(entries: Metadata[], limits: Preferences, now: number): string[] {
   const result: string[] = []
+  const viewed = new Map<string, number>()
+  const roomKey = (row: Metadata) => JSON.stringify([row.account, row.rid])
+  for (const row of entries) if (row.kind === 'sync' && row.rid) viewed.set(roomKey(row), row.viewed)
   for (const kind of ['message', 'media'] as const) {
     const max = (kind === 'message' ? limits.historyMB : limits.mediaMB) * MB
     const days = kind === 'message' ? limits.historyDays : limits.mediaDays
-    const candidates = entries.filter(row => row.kind === kind).sort((a, b) => a.viewed - b.viewed || a.time - b.time)
+    const candidates = entries.filter(row => row.kind === kind)
+      .map(row => kind === 'message' ? { ...row, viewed: viewed.get(roomKey(row)) ?? row.viewed } : row)
+      .sort((a, b) => a.viewed - b.viewed || a.time - b.time)
     let bytes = candidates.reduce((sum, item) => sum + item.bytes, 0)
     for (const row of candidates) {
       if (!(max > 0 && bytes > max || days > 0 && now - row.viewed >= days * day)) break
@@ -59,7 +64,7 @@ export function eviction(entries: Metadata[], limits: Preferences, now: number):
 
 export function checkSpace(size: number, used: number, limitMB: number, free?: number) {
   if (limitMB && used + size > limitMB * MB) {
-    throw new ClientError('storage', 'Недостаточно места в очереди. Отмените ненужные отправки или увеличьте лимит.')
+    throw new ClientError('storage', 'errors.queueLimit')
   }
-  if (free !== undefined && size > free) throw new ClientError('storage', 'Освободите место на устройстве и повторите отправку.')
+  if (free !== undefined && size > free) throw new ClientError('storage', 'errors.diskFull')
 }

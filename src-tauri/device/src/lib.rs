@@ -31,6 +31,7 @@ pub struct Notice {
     public_title: Option<String>,
     public_body: Option<String>,
     silent: bool,
+    channel_name: String,
 }
 
 impl<R: Runtime> Device<R> {
@@ -56,9 +57,17 @@ impl<R: Runtime> Device<R> {
             .map_err(|_| "device-unavailable")
     }
 
-    pub async fn background(&self, enable: bool) -> Result<(), &'static str> {
+    pub async fn background(
+        &self,
+        enable: bool,
+        channel: &str,
+        body: &str,
+    ) -> Result<(), &'static str> {
         self.0
-            .run_mobile_plugin_async("background", json!({ "enable": enable }))
+            .run_mobile_plugin_async(
+                "background",
+                json!({ "enable": enable, "channel": channel, "body": body }),
+            )
             .await
             .map_err(|_| "background-unavailable")
     }

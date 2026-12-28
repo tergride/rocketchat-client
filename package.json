@@ -5,10 +5,13 @@
   "description": "Independent API client for Rocket.Chat workspaces",
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": "^22.18.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
     "dev": "vite",
+    "lint": "eslint src tests --max-warnings 0",
+    "check": "npm run lint && npm run build && npm test",
+    "check:native": "cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets && cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "typecheck": "vue-tsc -p tsconfig.json --noEmit",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
@@ -33,14 +36,21 @@
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@tauri-apps/plugin-websocket": "^2.5.1",
     "idb": "^8.0.4",
-    "vue": "^3.5.48"
+    "reka-ui": "^2.13.1",
+    "valibot": "^1.6.0",
+    "vue": "^3.5.48",
+    "vue-i18n": "^11.7.2"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.1",
     "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-vue": "^6.1.2",
+    "@vue/eslint-config-typescript": "^14.9.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-vue": "^10.14.0",
     "fake-indexeddb": "^6.2.4",
     "typescript": "~5.9.3",
     "vite": "^8.4.6",

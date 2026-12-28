@@ -1,37 +1,11 @@
-import { isTauri } from '@tauri-apps/api/core'
+import { openSocket, type Socket } from '../platform/socket'
+export type { OpenSocket, Socket } from '../platform/socket'
 import type { Auth, Stream, StreamEvent } from '../domain/model'
 import { array, decodeMessage, object, presence, string, strings, type Json } from './decode'
-import { loopback, socketUrl } from './urls'
+import { socketUrl } from '../domain/urls'
 
 type Emit = (event: StreamEvent) => void
-export interface Socket {
-  send(text: string): Promise<void>
-  close(): void
-}
-export type OpenSocket = (url: string, receive: (raw: string) => void, lost: () => void) => Promise<Socket>
 
-const openSocket: OpenSocket = async (url, receive, lost) => {
-  if (isTauri()) {
-    const { default: WebSocket } = await import('@tauri-apps/plugin-websocket')
-    const socket = await WebSocket.connect(url)
-    const stop = socket.addListener(message => {
-      if (message.type === 'Text') receive(message.data)
-      if (message.type === 'Close') lost()
-    })
-    return {
-      send: text => socket.send(text),
-      close() { stop(); void socket.disconnect().catch(() => undefined) },
-    }
-  }
-  if (!import.meta.env.DEV || !loopback(new URL(url))) throw new Error('native-only')
-  return new Promise<Socket>((resolve, reject) => {
-    const ws = new WebSocket(url)
-    ws.onopen = () => resolve({ send: async text => ws.send(text), close: () => ws.close() })
-    ws.onclose = lost
-    ws.onerror = () => { reject(new Error('closed')); lost() }
-    ws.onmessage = event => { if (typeof event.data === 'string') receive(event.data) }
-  })
-}
 
 export function decodeEvent(frame: Json, userId: string, room: string | undefined, session?: string): StreamEvent | undefined {
   const fields = object(frame.fields)

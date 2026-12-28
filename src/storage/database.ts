@@ -2,28 +2,31 @@ import { openDB, type DBSchema } from 'idb'
 import { decode64, encode64 } from '../domain/base64'
 import type { Draft, HistoryRange, MediaKind, Message, Outgoing, Room } from '../domain/model'
 import type { Preferences } from '../domain/settings'
-import { ClientError } from '../rocket/errors'
+import { ClientError } from '../domain/errors'
 import { checkSpace, eviction, summarize, type EntryKind, type Metadata } from './limits'
-import { digest, seal, unseal, type Sealed } from './secure'
+import { digest } from '../domain/digest'
+import { seal, unseal, type Sealed } from './secure'
 
 interface Schema extends DBSchema {
   registry: { key: string; value: string }
-  meta: { key: string; value: Metadata; indexes: { account: string; group: string; kind: EntryKind } }
+  meta: { key: string; value: Metadata; indexes: { account: string; group: string; kind: EntryKind; chronological: [string, number, string] } }
   body: { key: string; value: Sealed | Blob }
   previewKeys: { key: string; value: CryptoKey }
 }
 
 function open(name: string) {
-  return openDB<Schema>(name, 2, {
-    upgrade(db, previous) {
-      db.createObjectStore('registry')
-      if (previous > 0) return
-      const records = db.createObjectStore('meta', { keyPath: 'id' })
-      records.createIndex('group', 'group')
-      records.createIndex('account', 'account')
-      records.createIndex('kind', 'kind')
-      db.createObjectStore('body')
-      db.createObjectStore('previewKeys')
+  return openDB<Schema>(name, 3, {
+    upgrade(db, previous, _next, tx) {
+      if (previous < 2) db.createObjectStore('registry')
+      const records = previous ? tx.objectStore('meta') : db.createObjectStore('meta', { keyPath: 'id' })
+      if (!previous) {
+        records.createIndex('group', 'group')
+        records.createIndex('account', 'account')
+        records.createIndex('kind', 'kind')
+        db.createObjectStore('body')
+        db.createObjectStore('previewKeys')
+      }
+      records.createIndex('chronological', ['group', 'time', 'id'])
     },
   })
 }
@@ -31,6 +34,7 @@ function open(name: string) {
 type Database = Awaited<ReturnType<typeof open>>
 type Write = { meta: Metadata; body: Sealed | Blob }
 type Filter = 'history' | 'media' | MediaKind | 'account'
+export type HistoryKey = Pick<Metadata, 'time' | 'id'>
 export interface ReadingPosition { mid: string; top: number; thread?: string; range?: HistoryRange }
 export interface RoomSync {
   rid: string
@@ -43,7 +47,7 @@ export interface RoomSync {
 }
 export interface SavedDraft { key: string; draft: Draft }
 const address = (account: string, type: EntryKind, key: string) => JSON.stringify([account, type, key])
-const blocked = () => new ClientError('storage', 'Не удалось сохранить данные. Проверьте свободное место и доступ к хранилищу.')
+const blocked = () => new ClientError('storage', 'errors.saveData')
 
 async function space(): Promise<number | undefined> {
   const capacity = await globalThis.navigator?.storage?.estimate?.().catch(() => undefined)
@@ -115,6 +119,24 @@ export class DeviceStorage {
   }
 
   async group(key: string) { return (await this.db()).getAllFromIndex('meta', 'group', key) }
+  async historyPage(group: string, before?: HistoryKey, count = 160) {
+    const db = await this.db()
+    const tx = db.transaction('meta')
+    // Exclude the exact previous key, including its id when timestamps coincide.
+    const upper = before ? [group, before.time, before.id] : [group, []]
+    const range = IDBKeyRange.bound([group], upper, false, true)
+    let cursor = await tx.store.index('chronological').openCursor(range, 'prev')
+    const rows: Metadata[] = []
+    while (cursor && rows.length < count) {
+      rows.push(cursor.value)
+      cursor = await cursor.continue()
+    }
+    await tx.done
+    const last = rows.at(-1)
+    const next = last && cursor ? { time: last.time, id: last.id } : undefined
+    return { rows, next }
+  }
+
   async get(id: string) { return (await this.db()).get('body', id) }
 
   async batch(rows: Metadata[]) {
@@ -152,13 +174,6 @@ export class DeviceStorage {
     const row = await tx.store.get(id)
     if (row) await tx.store.put({ ...row, viewed: Date.now() })
     await tx.done
-  }
-
-  async touchRoom(account: string, rid: string, viewed: number) {
-    const db = await this.db()
-    const tx = db.transaction('meta', 'readwrite')
-    const rows = await tx.store.index('group').getAll(address(account, 'message', rid))
-    await Promise.all([...rows.map(row => tx.store.put({ ...row, viewed })), tx.done])
   }
 
   trim(limits: Preferences, now = Date.now()) {
@@ -245,7 +260,21 @@ export class AccountStorage {
   drafts() { return this.all<SavedDraft>('draft') }
   posts() { return this.all<Outgoing>('post') }
   syncData() { return this.all<RoomSync>('sync') }
-  messages(rid: string) { return this.all<Message>('message', rid) }
+  async messagePage(rid: string, before?: HistoryKey) {
+    const { rows, next } = await this.db.historyPage(this.id('message', rid), before)
+    const values = await this.db.batch(rows)
+    const messages = await Promise.all(values.map((value, i) => value && !(value instanceof Blob)
+      ? unseal<Message>(this.key, rows[i]!.id, value) : undefined))
+    return { messages: messages.filter((row): row is Message => !!row && row.rid === rid && !row.encrypted), next }
+  }
+
+  async *messagePages(rid: string, before?: HistoryKey) {
+    do {
+      const page = await this.messagePage(rid, before)
+      yield page
+      before = page.next
+    } while (before)
+  }
 
   saveRooms(rooms: Room[]) {
     const summary = rooms.map(room => ({ ...room, lastText: '', keyState: undefined }))
@@ -258,15 +287,14 @@ export class AccountStorage {
       : this.db.commit([], [this.id('draft', key)]))
   }
 
-  saveChanges(sync: RoomSync, changed: Message[], deleted: string[] = [], viewed = false) {
+  saveChanges(sync: RoomSync, changed: Message[], deleted: string[] = []) {
     const { rid } = sync
     const state = { ...sync }
     return this.db.serial(async () => {
       const rows = await Promise.all(changed.filter(m => m.rid === rid && !m.encrypted)
         .map(m => this.write('message', JSON.stringify([rid, m.id]), m, { rid, time: m.time, viewed: state.viewed })))
       const removals = deleted.map(id => this.id('message', JSON.stringify([rid, id])))
-      await this.db.commit([...rows, await this.write('sync', rid, state)], removals)
-      if (viewed) await this.db.touchRoom(this.account, rid, state.viewed)
+      await this.db.commit([...rows, await this.write('sync', rid, state, { rid, viewed: state.viewed })], removals)
     })
   }
 

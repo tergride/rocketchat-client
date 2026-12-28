@@ -6,7 +6,7 @@ import { encode64 } from '../src/domain/base64'
 import { createIdentity, createSession, decryptContent, encryptContent, unwrapSession, wrapSession } from '../src/rocket/encryption/codec'
 import { encryptFile, decryptFile } from '../src/rocket/encryption/files'
 import { Keychain } from '../src/rocket/encryption/session'
-import { ClientError } from '../src/rocket/errors'
+import { ClientError } from '../src/domain/errors'
 import { decodeMessage } from '../src/rocket/decode'
 import { message, post, room } from './fixtures'
 
@@ -184,6 +184,7 @@ describe('Rocket.Chat encryption interoperability', () => {
     const queue = [post('secured', { secure: true })]
     const current = room('general', { encrypted: true, keyState: 'locked' })
     const outbox = new Outbox({
+      attachmentName: () => 'Вложение',
       client: { send, upload: vi.fn(), changes: vi.fn(), get: vi.fn() }, queue, ready: () => true,
       room: () => current, userId: 'alice', changed() {}, confirmed() {}, failed() {},
     })

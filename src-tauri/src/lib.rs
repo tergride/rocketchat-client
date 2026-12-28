@@ -2,6 +2,7 @@
 mod desktop;
 #[cfg(target_os = "android")]
 mod device;
+mod downloads;
 mod net;
 #[cfg(desktop)]
 mod session;
@@ -54,6 +55,7 @@ pub fn run() {
     app.invoke_handler(tauri::generate_handler![
         net::api_request,
         net::asset_request,
+        downloads::save_asset,
         uploads::upload_start,
         uploads::upload_chunk,
         uploads::upload_end,

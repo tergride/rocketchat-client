@@ -1,4 +1,4 @@
-import { externalLink } from '../rocket/urls'
+import { externalLink } from './urls'
 
 export const emoji: Record<string, string> = {
   ':+1:': '👍', ':thumbsup:': '👍', ':heart:': '❤️', ':fire:': '🔥', ':joy:': '😂', ':tada:': '🎉',
@@ -22,7 +22,7 @@ export interface Span {
 // Parse a bounded subset into text nodes. No server string becomes HTML or a component name.
 const inline = /```(?:[\w+-]*\n)?([\s\S]*?)```|`([^`\n]+)`|^> ([^\n]+)|\[([^\]\n]{1,256})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"`]+)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|(?<!\w)_([^_\n]+)_(?!\w)|~([^~\n]+)~|(?<![\p{Letter}\d])([@#][\p{Letter}\d_.-]+)|(:[+\w-]{1,40}:)/gmu
 
-export function spans(value: string) {
+export function spans(value: string, quoteLabel: string) {
   const values: Span[] = []
   let index = 0
   for (const match of value.matchAll(inline)) {
@@ -38,7 +38,7 @@ export function spans(value: string) {
       const safe = externalLink(link)
       if (!safe) values.push({ type: 'text', value: whole })
       else {
-        values.push({ type: 'link', value: caption?.trim() || (caption ? 'Цитата' : link), href: safe })
+        values.push({ type: 'link', value: caption?.trim() || (caption ? quoteLabel : link), href: safe })
         if (url && link.length < url.length) values.push({ type: 'text', value: url.slice(link.length) })
       }
     } else if (bold || strong) values.push({ type: 'strong', value: (bold || strong)! })

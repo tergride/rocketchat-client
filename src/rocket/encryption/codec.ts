@@ -1,5 +1,6 @@
+import type { TextKey } from '../../i18n/catalog'
 import { decode64, encode64 } from '../../domain/base64'
-import { ClientError } from '../errors'
+import { ClientError } from '../../domain/errors'
 import { number, object, required, string, type Json } from '../decode'
 
 export interface CipherContent {
@@ -24,12 +25,12 @@ const utf8 = new TextEncoder()
 const decode = new TextDecoder('utf-8', { fatal: true })
 const subtle = () => crypto.subtle
 
-export const encryptionError = (reason: string) => new ClientError('denied', reason)
-function malformed(): never { throw encryptionError('Неверный формат ключа или зашифрованного сообщения.') }
+export const encryptionError = (reason: TextKey) => new ClientError('denied', reason)
+function malformed(): never { throw encryptionError('errors.malformed') }
 
 // Rocket.Chat's Binary codec treats each code unit of the key password as a single byte.
 function binary(text: string) {
-  if (/[^\u0000-\u00ff]/.test(text)) throw encryptionError('Для совместимости используйте в пароле E2EE латинские буквы, цифры и знаки.')
+  if (/[^\u0000-\u00ff]/.test(text)) throw encryptionError('errors.passwordCharset')
   return Uint8Array.from(text, c => c.charCodeAt(0))
 }
 
@@ -73,7 +74,7 @@ export async function unlockIdentity(userId: string, password: string, publicKey
     } finally { decrypted.fill(0) }
   } catch (error) {
     if (error instanceof ClientError) throw error
-    throw encryptionError('Не удалось открыть ключи. Проверьте пароль сквозного шифрования.')
+    throw encryptionError('errors.unlockKeys')
   }
 }
 
@@ -128,7 +129,7 @@ export async function decryptContent(keys: ReadonlyMap<string, SessionKey>, valu
   const legacy = item.algorithm === 'rc.v1.aes-sha2'
   const kid = legacy ? payload.slice(0, 12) : required(item.kid)
   const session = keys.get(kid)
-  if (!session) throw encryptionError('Для этого сообщения нужен другой ключ комнаты.')
+  if (!session) throw encryptionError('errors.otherKey')
   const encrypted = decode64(legacy ? payload.slice(12) : payload)
   const iv = legacy ? encrypted.slice(0, 16) : decode64(required(item.iv))
   const name = session.key.algorithm.name

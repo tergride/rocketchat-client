@@ -1,5 +1,5 @@
 import type { Encryption, Message, Room } from '../../domain/model'
-import { digest } from '../../storage/secure'
+import { digest } from '../../domain/digest'
 import { array, availableFiles, decodeFile, object, required, rows, string, type Json } from '../decode'
 import type { Transport } from '../transport'
 import {
@@ -21,8 +21,8 @@ interface RoomKeys {
   dates: Map<string, string>
 }
 
-const needKey = () => encryptionError('Сначала откройте ключи сквозного шифрования этой комнаты.')
-const modeChanged = () => encryptionError('Режим шифрования комнаты изменился. Проверьте сообщение перед отправкой.')
+const needKey = () => encryptionError('errors.openKeys')
+const modeChanged = () => encryptionError('errors.changedBeforeSend')
 
 // These maps live for one signed-in account. Never attach them to a room, a cache record or a Vue view.
 export class Keychain implements Encryption {
@@ -41,7 +41,7 @@ export class Keychain implements Encryption {
   private async pair() {
     const { public_key, private_key } = await this.api.get('e2e.fetchMyKeys')
     if (!public_key && !private_key) return
-    if (!public_key || !private_key) throw encryptionError('На сервере неполная пара ключей. Создание новой пары остановлено.')
+    if (!public_key || !private_key) throw encryptionError('errors.incompletePair')
     return { publicKey: required(public_key), stored: required(private_key) }
   }
 
@@ -52,7 +52,7 @@ export class Keychain implements Encryption {
 
   private async open(password: string) {
     const pair = await this.pair()
-    if (!pair) throw encryptionError('Сначала настройте сквозное шифрование для аккаунта.')
+    if (!pair) throw encryptionError('errors.setupKeys')
     return unlockIdentity(this.uid, password, pair.publicKey, pair.stored)
   }
 
@@ -79,7 +79,7 @@ export class Keychain implements Encryption {
 
   async create(password: string) {
     const generation = this.generation
-    if (await this.pair()) throw encryptionError('Ключи уже настроены. Введите существующий пароль шифрования.')
+    if (await this.pair()) throw encryptionError('errors.existingKeys')
     await this.store(await createIdentity(), password, false, generation)
   }
 
@@ -89,7 +89,7 @@ export class Keychain implements Encryption {
   }
 
   async reset(method: string, code: string) {
-    if (!['totp', 'email', 'password'].includes(method) || !code) throw encryptionError('Выберите способ подтверждения и введите код или пароль.')
+    if (!['totp', 'email', 'password'].includes(method) || !code) throw encryptionError('errors.verification')
     await this.api.post('users.resetE2EKey', {}, { method, code: method === 'password' ? await digest(code) : code.trim() })
     this.lock()
   }

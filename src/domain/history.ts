@@ -20,10 +20,13 @@ export function attachmentMode(encrypted: boolean, policy: Server['encryption'])
   return policy.files === false && policy.allowUnencrypted === true ? 'plain' : 'blocked'
 }
 
-export function offlineSearch(messages: Message[], query: string): Message[] {
+export function matchesSearch(query: string) {
   const pattern = query.trim().toLocaleLowerCase()
-  if (!pattern) return []
-  return messages.filter(m => !m.encrypted && m.text.toLocaleLowerCase().includes(pattern)).reverse()
+  return (m: Message) => !!pattern && !m.encrypted && m.text.toLocaleLowerCase().includes(pattern)
+}
+
+export function offlineSearch(messages: Message[], query: string): Message[] {
+  return messages.filter(matchesSearch(query)).reverse()
 }
 
 export const draftKey = (rid: string, thread?: string) => JSON.stringify([rid, thread ?? ''])
@@ -37,17 +40,19 @@ export function syncOrder(rooms: Room[], current: string, lastViews: Record<stri
     .sort((a, b) => score(b) - score(a) || (lastViews[b.id] ?? 0) - (lastViews[a.id] ?? 0))
 }
 
-export function preview(message: Message) {
-  if (message.encrypted) return 'Зашифрованное сообщение'
-  return (message.system || message.text || message.attachments[0]?.name || (message.removedFiles ? 'Вложение удалено' : 'Вложение'))
-    .replace(/\s+/g, ' ').slice(0, 180)
+export function preview(message: Message): Room['lastText'] {
+  if (message.encrypted) return { key: 'common.encrypted' }
+  if (message.system) return { key: message.system }
+  const text = message.text || message.attachments[0]?.name
+  return text ? text.replace(/\s+/g, ' ').slice(0, 180)
+    : { key: message.removedFiles ? 'common.attachmentRemoved' : 'common.attachment' }
 }
 
-export function canWrite(room: Room, serverReadOnly = false): string {
-  if (serverReadOnly) return 'Сервер перевёл рабочее пространство в режим только для чтения.'
-  if (room.encrypted && room.keyState !== 'ready') return 'В этой комнате требуется сквозное шифрование. Отправка отключена.'
-  if (room.archived) return 'Комната в архиве'
-  if (room.readOnly) return 'Только для чтения'
+export function canWrite(room: Room, serverReadOnly = false) {
+  if (serverReadOnly) return 'errors.serverReadOnly'
+  if (room.encrypted && room.keyState !== 'ready') return 'errors.needsEncryption'
+  if (room.archived) return 'errors.archived'
+  if (room.readOnly) return 'errors.readOnly'
   return ''
 }
 

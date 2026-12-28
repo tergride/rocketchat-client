@@ -199,14 +199,8 @@ pub struct TwoFactor {
     code: String,
 }
 
-#[tauri::command]
-pub async fn asset_request(
-    net: tauri::State<'_, Network>,
-    call: Call,
-    limit: u64,
-    chunks: tauri::ipc::Channel<tauri::ipc::Response>,
-) -> Result<String, Failure> {
-    let mut res = request(&net, &call, Method::GET, true)?
+pub async fn asset_response(net: &Network, call: &Call, limit: u64) -> Result<Response, Failure> {
+    let res = request(net, call, Method::GET, true)?
         .send()
         .await
         .map_err(request_error)?;
@@ -218,15 +212,26 @@ pub async fn asset_request(
             _ => "file-error",
         });
     }
+    if res.content_length().is_some_and(|size| size > limit) {
+        return Err("file-too-large");
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn asset_request(
+    net: tauri::State<'_, Network>,
+    call: Call,
+    limit: u64,
+    chunks: tauri::ipc::Channel<tauri::ipc::Response>,
+) -> Result<String, Failure> {
+    let mut res = asset_response(&net, &call, limit).await?;
     let mime = res
         .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/octet-stream")
         .to_owned();
-    if res.content_length().is_some_and(|size| size > limit) {
-        return Err("file-too-large");
-    }
     let mut size = 0u64;
     while let Some(data) = res.chunk().await.map_err(request_error)? {
         size += data.len() as u64;

@@ -1,27 +1,28 @@
+import { t } from '../i18n'
 import type { Attachment, Client, Collection, Identity, Message, Outgoing, Presence, RelatedKind, Room, RoomCreation, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
 import { inTimeline, newId, offlineSearch, preview } from '../domain/history'
 import { decodeRooms, mediaKind } from '../rocket/decode'
-import { ClientError } from '../rocket/errors'
+import { ClientError } from '../domain/errors'
 import cover from './cover.svg?raw'
 
 export const demoUrl = 'https://demo.rocket.invalid'
 const people: User[] = [
-  { id: 'myself', username: 'sasha', name: 'Саша Ветров', status: 'online' },
-  { id: 'lera', username: 'lera', name: 'Валерия Соколова', status: 'online' },
-  { id: 'ivan', username: 'ivan', name: 'Иван Орлов', status: 'away' },
-  { id: 'tonya', username: 'tonya', name: 'Анна Котова', status: 'online' },
-  { id: 'timur', username: 'timur', name: 'Тимур Беляев', status: 'busy' },
-  { id: 'yulia', username: 'yulia', name: 'Юлия Белова', status: 'offline' },
+  { id: 'myself', username: 'sasha', get name() { return t('demo.sasha') }, status: 'online' },
+  { id: 'lera', username: 'lera', get name() { return t('demo.lera') }, status: 'online' },
+  { id: 'ivan', username: 'ivan', get name() { return t('demo.ivan') }, status: 'away' },
+  { id: 'tonya', username: 'tonya', get name() { return t('demo.tonya') }, status: 'online' },
+  { id: 'timur', username: 'timur', get name() { return t('demo.timur') }, status: 'busy' },
+  { id: 'yulia', username: 'yulia', get name() { return t('demo.yulia') }, status: 'offline' },
 ]
 export const demoUser = people[0]!
 export const demoServer: Server = {
-  url: demoUrl, name: 'Орбита', version: 'Демо', loginForm: false, ldap: false, threadDefault: 'default',
+  url: demoUrl, get name() { return t('demo.server') }, get version() { return t('demo.version') }, loginForm: false, ldap: false, threadDefault: 'default',
   maxMessage: 5000, maxFile: 104857600, threads: true,
 }
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const art: Attachment = {
-  name: 'Северное озеро.svg', url: '/file-upload/lake/cover.svg', type: 'image/svg+xml',
+  get name() { return t('demo.file') }, url: '/file-upload/lake/cover.svg', type: 'image/svg+xml',
   kind: 'image', size: new Blob([cover]).size, id: 'lake',
 }
 
@@ -34,12 +35,12 @@ export class DemoClient implements Client {
   private preference: ThreadPreference = 'default'
 
   constructor() {
-    this.addRoom('design', 'дизайн', 'c', 'Макеты, иллюстрации и обратная связь', { favorite: true })
-    this.addRoom('team', 'общий', 'c', 'Новости студии и общие вопросы', { favorite: true, unread: 2, alert: true })
-    this.addRoom('product', 'продукт', 'c', 'Всё о приложении')
-    this.addRoom('brand', 'айдентика', 'p', 'Рабочая группа')
-    this.addRoom('offtopic', 'кофейня', 'c', 'Книги, поездки и разговоры за кофе', { unread: 3, alert: true })
-    this.addRoom('releases', 'релизы', 'c', 'Новости релизов', { readOnly: true })
+    this.addRoom('design', t('demo.design'), 'c', t('demo.designTopic'), { favorite: true })
+    this.addRoom('team', t('demo.general'), 'c', t('demo.generalTopic'), { favorite: true, unread: 2, alert: true })
+    this.addRoom('product', t('demo.product'), 'c', t('demo.productTopic'))
+    this.addRoom('brand', t('demo.brand'), 'p', t('demo.brandTopic'))
+    this.addRoom('offtopic', t('demo.coffee'), 'c', t('demo.coffeeTopic'), { unread: 3, alert: true })
+    this.addRoom('releases', t('demo.releases'), 'c', t('demo.releasesTopic'), { readOnly: true })
     for (const person of this.people.slice(1)) {
       this.addRoom(person.id, person.name, 'd', '', { name: person.username, peer: person.username, members: 2 })
     }
@@ -55,34 +56,34 @@ export class DemoClient implements Client {
       this.insert(msg)
       return msg
     }
-    add('design', 2, 'Выложил сетку и компоненты в общий файл. Можете забирать в работу.', 1520, { pinned: true })
-    add('design', 3, 'Доброе утро! Как у нас дела с обложкой для путеводителя?', 58)
-    add('design', 1, 'Привет! Закончила иллюстрацию. Как вам такой вариант?', 45, {
-      attachments: [art], starred: true,
+    add('design', 2, t('demo.grid'), 1520, { pinned: true })
+    add('design', 3, t('demo.cover'), 58)
+    add('design', 1, t('demo.illustration'), 45, {
+      attachments: [{ ...art }], starred: true,
       reactions: [{ code: ':heart:', usernames: ['ivan', 'tonya', 'timur'] }, { code: ':fire:', usernames: ['sasha', 'yulia'] }],
       replies: 3, replyTime: now - 36 * 60000, participants: ['ivan', 'tonya', 'sasha'], following: true,
     })
-    add('design', 2, 'Нравится тёплый свет на берегу!', 43, { thread: 'demo2' })
-    add('design', 3, 'А если немного увеличить лодку?', 39, { thread: 'demo2' })
-    add('design', 0, 'Проверю, как она выглядит на маленьком экране.', 36, { thread: 'demo2' })
-    add('design', 4, 'Здорово! А квадратная версия для мобильного уже есть?', 24)
-    add('design', 0, 'Собрал оба формата в макете, сейчас проверяю отступы.', 16, {
+    add('design', 2, t('demo.light'), 43, { thread: 'demo2' })
+    add('design', 3, t('demo.boat'), 39, { thread: 'demo2' })
+    add('design', 0, t('demo.screen'), 36, { thread: 'demo2' })
+    add('design', 4, t('demo.square'), 24)
+    add('design', 0, t('demo.spacing'), 16, {
       reactions: [{ code: ':+1:', usernames: ['lera', 'timur'] }],
     })
-    add('design', 1, 'Спасибо, Саша! Тогда покажем команде на встрече в 15:00.', 2)
-    add('team', 5, 'Всем привет! В пятницу встречаемся в студии.', 72)
-    add('team', 3, 'Кто сможет прийти к одиннадцати?', 30)
-    add('product', 2, 'Собрали список пожеланий для следующей версии.', 80)
-    add('brand', 3, 'Положила шрифты в общую папку.', 169)
-    add('offtopic', 5, 'Поделитесь любимыми маршрутами за городом?', 245)
-    add('offtopic', 4, 'Я за прогулку вдоль озера!', 243)
-    add('offtopic', 1, 'У меня есть карта троп, скину вечером.', 240)
-    add('releases', 4, 'Вышло обновление для всех платформ.', 1300)
-    add('lera', 1, 'Скинула тебе ссылку на макет', 9)
-    add('ivan', 2, 'Созвонимся после обеда?', 49)
-    add('tonya', 0, 'Спасибо за комментарии!', 94)
-    add('timur', 4, 'Встречу перенёс на пятницу', 205)
-    add('yulia', 5, 'Хороших выходных!', 1590)
+    add('design', 1, t('demo.meeting'), 2)
+    add('team', 5, t('demo.studio'), 72)
+    add('team', 3, t('demo.time'), 30)
+    add('product', 2, t('demo.wishlist'), 80)
+    add('brand', 3, t('demo.fonts'), 169)
+    add('offtopic', 5, t('demo.trails'), 245)
+    add('offtopic', 4, t('demo.lake'), 243)
+    add('offtopic', 1, t('demo.map'), 240)
+    add('releases', 4, t('demo.update'), 1300)
+    add('lera', 1, t('demo.link'), 9)
+    add('ivan', 2, t('demo.call'), 49)
+    add('tonya', 0, t('demo.thanks'), 94)
+    add('timur', 4, t('demo.reschedule'), 205)
+    add('yulia', 5, t('demo.weekend'), 1590)
   }
 
   private addRoom(id: string, title: string, type: Room['type'], topic: string, extra: Partial<Room> = {}) {

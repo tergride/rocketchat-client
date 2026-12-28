@@ -1,8 +1,9 @@
+import { features } from './features'
 import type { Auth, Client, Collection, Directory, HistoryPage, HistoryQuery, Message, Outgoing, Page, Presence, RelatedKind, Room, RoomCreation, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
 import { array, decodeMe, decodeMessage, decodeMessages, decodeRooms, decodeServer, decodeUser, object, preference, required, rows, string, type Json } from './decode'
 import { attachmentMode } from '../domain/history'
 import { sharedMentions } from '../domain/mentions'
-import { ClientError } from './errors'
+import { ClientError } from '../domain/errors'
 import { encryptFile, fileInfo, fileMessage } from './encryption/files'
 import { Keychain } from './encryption/session'
 import { connectStream } from './realtime'
@@ -36,7 +37,7 @@ export async function requestEmailCode(server: Server, username: string) {
 }
 
 export async function login(server: Server, username: string, password: string, code?: string) {
-  if (!server.loginForm) throw new ClientError('unsupported', 'На этом сервере запрещён вход по паролю.')
+  if (!server.loginForm) throw new ClientError('unsupported', 'errors.noPassword')
   const response = await new Transport(server.url).post('login', {
     user: username.trim(), password, ...(code ? { code: code.trim() } : {}),
   })
@@ -112,7 +113,7 @@ export class RocketClient implements Client {
   }
 
   async historyContext(rid: string, query: HistoryQuery): Promise<HistoryPage | undefined> {
-    if (Number.parseInt(this.server.version, 10) < 9) return
+    if (!features(this.server).historyContext) return
     const params = { roomId: rid, count: pageSize, showThreadMessages: false }
     try {
       const target = 'lastSeen' in query ? { lastSeen: iso(query.lastSeen) } : query
@@ -159,7 +160,7 @@ export class RocketClient implements Client {
     const mode = attachmentMode(true, this.server.encryption)
     if (item.file.withoutE2EE && mode === 'plain' && !item.text && !item.file.encryption) return false
     if (!item.file.withoutE2EE && mode === 'encrypted') return true
-    throw new ClientError('denied', 'Режим шифрования файлов изменился. Отмените отправку и прикрепите файл заново.')
+    throw new ClientError('denied', 'errors.fileModeChanged')
   }
 
   private mentionFields(text: string, share?: boolean, editing = false) {
@@ -208,6 +209,7 @@ export class RocketClient implements Client {
     return id
   }
 
+  saveAsset(path: string, limit: number, name: string) { return this.api.saveAsset(path, limit, name) }
   asset(path: string, limit: number) { return this.api.asset(path, limit) }
 
   async edit(rid: string, id: string, text: string, encrypted?: boolean, shareMentions?: boolean) {
@@ -252,8 +254,14 @@ export class RocketClient implements Client {
   }
 
   async threadContext(rid: string, thread: string, aroundId: string): Promise<HistoryPage | undefined> {
-    if (Number.parseInt(this.server.version, 10) < 9) return
-    const { messages: raw, offset, total } = await this.api.get('chat.getThreadMessages', { tmid: thread, aroundId, count: pageSize })
+    if (!features(this.server).threadContext) return
+    const data = await this.api.get('chat.getThreadMessages', { tmid: thread, aroundId, count: pageSize })
+      .catch(error => {
+        if (error instanceof ClientError && error.reason === 'unsupported') return undefined
+        throw error
+      })
+    if (!data) return
+    const { messages: raw, offset, total } = data
     const messages = await this.messages(raw, rid)
     if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
       typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0 ||
@@ -289,7 +297,7 @@ export class RocketClient implements Client {
 
   async files(room: Room, offset: number) {
     const data = await this.api.get(apiGroup(room) + '.files', {
-      roomId: room.id, offset, count: pageSize, onlyConfirmed: Number.parseInt(this.server.version, 10) >= 9 || undefined,
+      roomId: room.id, offset, count: pageSize, onlyConfirmed: features(this.server).confirmedFiles || undefined,
     })
     const entries = rows(data.files)
     // Older servers can include uploads still awaiting rooms.mediaConfirm.

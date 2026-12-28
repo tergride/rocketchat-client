@@ -17,6 +17,7 @@ class NoticeArgs {
     var publicTitle: String? = null
     var publicBody: String? = null
     var silent: Boolean = false
+    lateinit var channelName: String
 }
 
 internal class MessageNotices(private val context: Context) {
@@ -38,9 +39,8 @@ internal class MessageNotices(private val context: Context) {
         check(manager.areNotificationsEnabled())
         val channel = if (args.silent) "rc_silent" else "rc_messages"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = if (args.silent) "Сообщения без звука" else "Сообщения"
             val level = if (args.silent) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT
-            manager.createNotificationChannel(NotificationChannel(channel, name, level))
+            manager.createNotificationChannel(NotificationChannel(channel, args.channelName, level))
             check(manager.getNotificationChannel(channel).importance != NotificationManager.IMPORTANCE_NONE)
         }
         fun builder(title: String, body: String) = NotificationCompat.Builder(context, channel)

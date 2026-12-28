@@ -1,61 +1,43 @@
+import { language } from '../i18n'
+import type { TextKey } from '../i18n/catalog'
 import { reactive, shallowReactive, watch } from 'vue'
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { android, device, isTauri } from '../platform/device'
 import { DemoClient, demoServer, demoUser } from '../demo/workspace'
-import { accountDefaults, android, defaults, type AccountSettings, type Preferences } from '../domain/settings'
-import type { Client, Identity, MediaKind, Server } from '../domain/model'
-import { login, RocketClient } from '../rocket/client'
-import { ClientError, problem } from '../rocket/errors'
+import { accountDefaults } from '../domain/settings'
+import type { Client, MediaKind, Server } from '../domain/model'
+import { login, RocketClient, inspectServer, requestEmailCode } from '../rocket/client'
+import { ClientError, problem } from '../domain/errors'
 import { AccountStorage, DeviceStorage } from '../storage/database'
 import type { Usage } from '../storage/limits'
 import { accountKey, Credentials } from '../storage/secure'
-import { Workspace } from './workspace'
-import { roomLink } from '../rocket/urls'
-import { openExternal } from './media'
-import { clearNotifications, listenNotifications, notificationPermission, notify } from './notifications'
+import { Workspace } from './sessions/workspace'
+import { roomLink } from '../domain/urls'
+import { openExternal } from '../platform/files'
+import { clearNotifications, listenNotifications, notificationPermission, notify } from './sessions/notifications'
 
-export interface Profile {
-  identity: Identity
-  status: 'active' | 'locked' | 'hidden'
-  room: string
-  settings: AccountSettings
-}
+import { AccountRegistry, type Profile } from '../storage/registry'
+import { loadPreferences, preferencesKey } from '../storage/preferences'
+import { invalidateDownloads } from './messages/media'
 export type CreationDialog = 'create' | 'team' | 'teamChannel' | 'discussion'
 export type Dialog = '' | 'login' | 'settings' | 'accounts' | CreationDialog | 'directory' | 'status' | 'logout' | 'invite' | 'shortcuts' | 'encryption'
 export type SettingsTab = 'general' | 'notifications' | 'storage' | 'queue' | 'accounts'
-const registry = 'rcclient.accounts.v1'
-const localSettings = 'rcclient.preferences.v1'
-
-function read<T>(key: string, initial: T): T {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw ? JSON.parse(raw) as T : initial
-  } catch { return initial }
-}
-
-function readSettings() {
-  const saved = read<Partial<Preferences>>(localSettings, {})
-  const settings = defaults()
-  const loading = { ...settings.loading }
-  for (const key of Object.keys(loading) as (keyof typeof loading)[]) {
-    loading[key] = { ...loading[key], ...saved.loading?.[key] }
-  }
-  return { ...settings, ...saved, loading }
-}
 
 export class ClientApp {
-  readonly preferences = reactive(readSettings())
+  readonly inspectServer = inspectServer
+  readonly requestEmailCode = requestEmailCode
+  readonly preferences = reactive(loadPreferences(android))
   readonly db = new DeviceStorage()
   readonly profiles = reactive<Profile[]>([])
   readonly sessions = shallowReactive(new Map<string, Workspace>())
   readonly ui = reactive({
     selected: '', initializing: true, signingOut: false, trayAvailable: false, dialog: '' as Dialog, tab: 'general' as SettingsTab,
-    target: '', parentMessage: '', mobileRoom: false, toast: '', showSearch: false, usage: [] as Usage[],
+    target: '', parentMessage: '', mobileRoom: false, toast: '' as TextKey | '', showSearch: false, usage: [] as Usage[],
     compact: false,
     cacheVersion: 0,
   })
   private noticeTimer?: ReturnType<typeof setTimeout>
   private trimTimer?: ReturnType<typeof setTimeout>
-  private storeReady = false
+  private readonly registry = new AccountRegistry(this.db, text => this.notice(text))
   private readonly starts = new WeakMap<Workspace, Promise<void>>()
 
   get active() { return this.sessions.get(this.ui.selected) }
@@ -77,21 +59,21 @@ export class ClientApp {
 
   constructor() {
     watch(this.preferences, value => {
-      this.save(localSettings, value)
+      this.save(preferencesKey, { ...value, version: 2 })
       this.scheduleTrim()
     })
     watch(this.profiles, () => this.persist(), { deep: true })
     if (android && isTauri()) {
       const requested = () => [...this.sessions.values()].some(ws =>
         !ws.demo && ws.settings.notifications && ws.settings.background)
-      watch(requested, async enable => {
+      watch([requested, language], async ([enable, currentLanguage]) => {
         try {
           if (enable && !await notificationPermission(false)) throw new Error()
-          if (requested() === enable) await invoke('device_background', { enable })
+          if (requested() === enable && language.value === currentLanguage) await device.background(enable)
         } catch {
           if (!enable) return
           for (const ws of this.sessions.values()) ws.settings.background = false
-          this.notice('Android не разрешил фоновое подключение. Проверьте разрешения приложения.')
+          this.notice('errors.noBackground')
         }
       })
     }
@@ -99,63 +81,45 @@ export class ClientApp {
 
   private save(key: string, value: unknown) {
     try { localStorage.setItem(key, JSON.stringify(value)) }
-    catch { this.notice('Не удалось сохранить настройки устройства.') }
+    catch { this.notice('errors.saveSettings') }
   }
 
   private async setupTray() {
-    this.ui.trayAvailable = await invoke<boolean>('tray_available').catch(() => false)
+    this.ui.trayAvailable = await device.trayAvailable().catch(() => false)
     if (!this.ui.trayAvailable) return
     const enabled = () => this.preferences.closeToTray && this.sessions.size > 0
     const count = () => enabled() ? [...this.sessions.values()].reduce((total, ws) => total + ws.unread, 0) : 0
-    watch([enabled, count], async ([show, unread]) => {
+    watch([enabled, count, language], async ([show, unread]) => {
       try {
-        await invoke('configure_tray', { enabled: show, unread: Math.min(999999, Math.max(0, Math.trunc(unread))) })
+        await device.configureTray(show, unread)
       } catch {
         this.preferences.closeToTray = false
-        this.notice('Системный значок недоступен. При закрытии окна приложение завершит работу.')
+        this.notice('errors.noTray')
       }
     }, { immediate: true })
   }
 
-  persist() {
-    if (!this.storeReady) return
-    const snapshot = {
-      selected: this.ui.selected,
-      accounts: this.profiles.filter(profile => profile.identity.key !== 'demo').map(p => ({
-        ...p, identity: { ...p.identity, user: { ...p.identity.user, statusText: undefined } },
-      })),
-    }
-    return this.db.saveRegistry(JSON.stringify(snapshot)).then(() => {
-      try { localStorage.removeItem(registry) } catch { /* IndexedDB is authoritative. */ }
-    }, () => this.save(registry, snapshot))
+  persist() { return this.registry.save(this.ui.selected, this.profiles) }
+
+  private persistLater() {
+    void this.persist().catch(() => this.notice('errors.saveAccounts'))
   }
 
-  notice(message: string) {
+  notice(message: TextKey) {
     clearTimeout(this.noticeTimer)
     this.ui.toast = message
     this.noticeTimer = setTimeout(() => { this.ui.toast = '' }, 5200)
   }
 
   async init() {
-    let stored = read<{ selected?: string; accounts?: Profile[] }>(registry, {})
-    try {
-      const saved = await this.db.registry()
-      if (saved) stored = JSON.parse(saved) ?? {}
-    } catch { this.notice('Список аккаунтов на устройстве недоступен.') }
-    if (Array.isArray(stored.accounts)) for (const p of stored.accounts) {
-      try {
-        const { key, user, server } = p.identity
-        if (!user.id || await accountKey(server.url, user.id) !== key || this.profile(key)) continue
-        this.profiles.push({ ...p, settings: { ...accountDefaults(), ...p.settings } })
-      } catch { continue }
-    }
+    const stored = await this.registry.load()
+    this.profiles.push(...stored.accounts)
     this.ui.selected = this.accounts.find(p => p.identity.key === stored.selected)?.identity.key ?? this.accounts[0]?.identity.key ?? ''
-    this.storeReady = true
-    if (this.profiles.length) await this.db.trim(this.preferences).catch(() => this.notice('Кэш устройства недоступен.'))
+    if (this.profiles.length) await this.db.trim(this.preferences).catch(() => this.notice('errors.cacheUnavailable'))
     await Promise.all(this.accounts.map(p => this.restore(p)))
     this.ui.initializing = false
     if (!android && isTauri()) void this.setupTray()
-    this.persist()
+    this.persistLater()
     const refresh = () => { for (const ws of this.sessions.values()) if (!ws.demo) void ws.reconnect() }
     window.addEventListener('online', refresh)
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
@@ -174,7 +138,7 @@ export class ClientApp {
         await ws.openTarget(target.rid, target.id, true)
       })
     }).catch(() => {
-      if (android) this.notice('Android не подключил обработчик уведомлений.')
+      if (android) this.notice('errors.notificationHandler')
     })
   }
 
@@ -197,7 +161,7 @@ export class ClientApp {
       identity: profile.identity, client, disk, preferences: this.preferences, settings: profile.settings,
       demo: key === 'demo',
       notice: text => this.notice(text),
-      saved: () => { profile.room = ws.state.current; this.persist() },
+      saved: () => { profile.room = ws.state.current; this.persistLater() },
       expired: () => this.expire(key),
       storageChanged: () => this.scheduleTrim(),
       notify: event => {
@@ -218,8 +182,8 @@ export class ClientApp {
     this.sessions.delete(key)
     if (key === this.ui.selected) this.ui.dialog = ''
     void clearNotifications(key).catch(() => undefined)
-    void new Credentials(key).saveToken(null).catch(() => this.notice('Не удалось очистить токен в хранилище ОС.'))
-    this.persist()
+    void new Credentials(key).saveToken(null).catch(() => this.notice('errors.clearToken'))
+    this.persistLater()
   }
 
   async authenticate(server: Server, username: string, password: string, code?: string) {
@@ -228,7 +192,7 @@ export class ClientApp {
     const key = await accountKey(server.url, user.id)
     if (target && target.identity.key !== key) {
       await client.logout().catch(() => undefined)
-      throw new ClientError('denied', 'Вы вошли под другим пользователем. Для нового аккаунта выберите «Добавить аккаунт».')
+      throw new ClientError('denied', 'errors.wrongAccount')
     }
     if (this.sessions.has(key)) {
       await client.logout().catch(() => undefined)
@@ -245,7 +209,7 @@ export class ClientApp {
       await creds.saveToken(auth.token)
       disk = new AccountStorage(this.db, key, secret)
     } catch {
-      this.notice('Хранилище ОС недоступно. Эта сессия и новые сообщения не сохранятся на устройстве.')
+      this.notice('errors.noVault')
     }
     if (previous) Object.assign(previous, { identity, status: 'active' })
     else this.profiles.push({ identity, status: 'active', room: '', settings: accountDefaults() })
@@ -271,7 +235,7 @@ export class ClientApp {
     this.ui.mobileRoom = false
     this.ui.dialog = ''
     this.ui.target = ''
-    this.persist()
+    this.persistLater()
   }
 
   async openRoom(rid: string) {
@@ -291,7 +255,7 @@ export class ClientApp {
       if (this.active !== ws || ws.closedSession) return
       const room = ws.state.rooms.find(r => r.type === target.type &&
         (r.name === target.name || r.type === 'd' && r.id === target.name))
-      if (!room) throw new ClientError('denied', 'Комната по этой ссылке недоступна текущему аккаунту.')
+      if (!room) throw new ClientError('denied', 'errors.linkDenied')
       this.ui.mobileRoom = true
       await ws.openTarget(room.id, target.id)
     })
@@ -315,13 +279,13 @@ export class ClientApp {
     const ws = this.sessions.get(key)
     if (key !== 'demo') {
       await new Credentials(key).saveToken(null).catch(() => {
-        throw new ClientError('storage', 'Хранилище ОС не удалило токен. Проверьте доступ и повторите выход.')
+        throw new ClientError('storage', 'errors.removeToken')
       })
     }
     ws?.stop()
     profile.status = 'hidden'
     this.sessions.delete(key)
-    if (ws && !ws.demo) void ws.client.logout().catch(() => this.notice('Локальный выход выполнен. Сервер не подтвердил завершение сессии.'))
+    if (ws && !ws.demo) void ws.client.logout().catch(() => this.notice('errors.offlineLogout'))
     const cleared = clearNotifications(key).catch(() => undefined)
     if (reset) profile.settings = accountDefaults()
     if (this.ui.selected === key) this.ui.selected = this.accounts[0]?.identity.key ?? ''
@@ -340,20 +304,20 @@ export class ClientApp {
       await this.persist()
       await this.measure()
     } catch {
-      this.notice('Выход выполнен, но удалить все данные не удалось. Проверьте хранилище устройства.')
+      this.notice('errors.cleanup')
     } finally { this.ui.signingOut = false }
   }
 
   async measure() {
     try { this.ui.usage = await this.db.usage() }
-    catch { this.notice('Не удалось измерить размер кэша.') }
+    catch { this.notice('errors.measure') }
   }
 
   scheduleTrim() {
     if (this.trimTimer) return
     this.trimTimer = setTimeout(async () => {
       this.trimTimer = undefined
-      await this.db.trim(this.preferences).catch(() => this.notice('Не удалось применить лимиты кэша.'))
+      await this.db.trim(this.preferences).catch(() => this.notice('errors.applyLimits'))
       if (this.ui.dialog === 'settings') await this.measure()
     }, 1400)
   }
@@ -363,19 +327,18 @@ export class ClientApp {
     if (kind === 'history') {
       for (const ws of workspaces) {
         ws.feeds.clear()
-        ws.closePanel()
+        ws.threads.closePanel()
         for (const room of ws.state.rooms) room.lastText = ''
       }
     }
+    if (kind !== 'history') for (const ws of workspaces) invalidateDownloads(ws, kind)
     await this.db.clear(kind, key)
     this.ui.cacheVersion++
     await this.measure()
-    this.notice('Кэш очищен')
+    this.notice('storage.cleared')
   }
 
   async attempt(work: () => Promise<void>) {
-    try { await work() } catch (error) { this.notice(problem(error).message) }
+    try { await work() } catch (error) { this.notice(problem(error).key) }
   }
 }
-
-export const app = new ClientApp()

@@ -1,22 +1,28 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
+import { applyLanguage } from './i18n'
+import LanguageSelect from './ui/features/settings/LanguageSelect.vue'
+import { ActionButton, IconButton, Spinner } from '@/ui/components'
 import { onMounted, onBeforeUnmount, watchEffect, computed } from 'vue'
 import { LockKeyhole, Plus, X } from '@lucide/vue'
-import { app } from './app/store'
-import { useMediaQuery } from './ui/media'
-import { useAndroidBack } from './ui/androidBack'
-import AccountRail from './ui/AccountRail.vue'
-import ActionButton from './ui/ActionButton.vue'
-import Avatar from './ui/Avatar.vue'
-import ChatArea from './ui/ChatArea.vue'
-import Dialogs from './ui/Dialogs.vue'
-import IconButton from './ui/IconButton.vue'
-import Sidebar from './ui/Sidebar.vue'
-import Spinner from './ui/Spinner.vue'
-import Welcome from './ui/Welcome.vue'
+import { useClient } from '@/ui/composables/useClient'
+import { useMediaQuery } from './ui/composables/useMediaQuery'
+import { useAndroidBack } from './platform/androidBack'
+import AccountRail from './ui/features/accounts/AccountRail.vue'
+import Avatar from './ui/shared/Avatar.vue'
+import ChatArea from './ui/features/rooms/ChatArea.vue'
+import Dialogs from './ui/features/shell/Dialogs.vue'
+import Sidebar from './ui/features/rooms/Sidebar.vue'
+import Welcome from './ui/features/accounts/Welcome.vue'
+
+const app = useClient()
+
+const updateLanguage = () => applyLanguage(app.preferences.language)
+watchEffect(updateLanguage)
 
 const ws = computed(() => app.active)
 useAndroidBack(() => app.ui.compact && app.ui.mobileRoom, 1, () => { app.ui.mobileRoom = false })
-useAndroidBack(() => !!ws.value?.state.panel && (!app.ui.compact || app.ui.mobileRoom), 2, () => ws.value?.backPanel())
+useAndroidBack(() => !!ws.value?.state.panel && (!app.ui.compact || app.ui.mobileRoom), 2, () => ws.value?.threads.backPanel())
 const locked = computed(() => app.selected?.status === 'locked' ? app.selected.identity : undefined)
 const dark = useMediaQuery('(prefers-color-scheme: dark)')
 const compact = useMediaQuery('(max-width: 760px)')
@@ -32,7 +38,8 @@ function keys(event: KeyboardEvent) {
   if (event.isComposing || event.defaultPrevented || document.querySelector('dialog[open]')) return
   const current = ws.value
   if (event.key === 'Escape') {
-    if (current?.state.panel) current.backPanel()
+    if (document.querySelector('[aria-haspopup][aria-expanded="true"]')) return
+    if (current?.state.panel) current.threads.backPanel()
     else if (app.ui.compact) app.ui.mobileRoom = false
     return
   }
@@ -42,7 +49,7 @@ function keys(event: KeyboardEvent) {
   if (event.code === 'KeyF' && current?.room && !current.room.encrypted) {
     event.preventDefault()
     app.ui.mobileRoom = true
-    current.closePanel()
+    current.threads.closePanel()
     current.state.panel = 'search'
   }
   if (/^Digit[1-9]$/.test(event.code)) {
@@ -52,17 +59,21 @@ function keys(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  window.addEventListener('languagechange', updateLanguage)
+  window.addEventListener('focus', updateLanguage)
   document.addEventListener('keydown', keys)
-  void app.init().catch(() => { app.ui.initializing = false; app.notice('Не удалось восстановить аккаунты на устройстве.') })
+  void app.init().catch(() => { app.ui.initializing = false; app.notice('errors.restore') })
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('languagechange', updateLanguage)
+  window.removeEventListener('focus', updateLanguage)
   document.removeEventListener('keydown', keys)
 })
 </script>
 
 <template>
   <div v-if="app.ui.initializing || app.ui.signingOut" class="empty start" role="status">
-    <Spinner class="lg"/> {{ app.ui.initializing ? 'Открываем приложение…' : 'Завершаем сеанс…' }}
+    <Spinner class="lg"/> {{ app.ui.initializing ? t('accounts.startup') : t('accounts.signingOut') }}
   </div>
   <Welcome v-else-if="!app.accounts.length"/>
   <div v-else class="application">
@@ -73,19 +84,20 @@ onBeforeUnmount(() => {
     </template>
     <div v-else-if="locked" class="empty">
       <Avatar :name="locked.user.name" size="large"/>
-      <h2>Войдите снова</h2>
+      <LanguageSelect/>
+      <h2>{{ t('common.reauthenticate') }}</h2>
       <p>{{ locked.server.name }} · @{{ locked.user.username }}</p>
-      <p>Сессия недоступна. История и черновики откроются после входа в этот аккаунт.</p>
-      <ActionButton variant="primary" @click="app.dialog('login', locked.key)"><LockKeyhole/> Войти снова</ActionButton>
-      <ActionButton v-if="app.accounts.length > 1" @click="app.dialog('accounts')">Сменить аккаунт</ActionButton>
-      <button class="link" @click="app.dialog('login')"><Plus class="sm"/> Добавить аккаунт</button>
-      <button class="link danger" @click="app.dialog('logout', locked.key)">Выйти</button>
+      <p>{{ t('accounts.expired') }}</p>
+      <ActionButton variant="primary" @click="app.dialog('login', locked.key)"><LockKeyhole/> {{ t('common.signInAgain') }}</ActionButton>
+      <ActionButton v-if="app.accounts.length > 1" @click="app.dialog('accounts')">{{ t('common.switchAccount') }}</ActionButton>
+      <button class="link" @click="app.dialog('login')"><Plus class="sm"/> {{ t('common.addAccount') }}</button>
+      <button class="link danger" @click="app.dialog('logout', locked.key)">{{ t('common.signOut') }}</button>
     </div>
     <Dialogs v-if="app.ui.dialog" :key="app.ui.dialog + app.ui.target"/>
   </div>
   <div v-if="app.ui.toast && !app.ui.dialog" class="toast" role="status">
-    <span>{{ app.ui.toast }}</span>
-    <IconButton label="Скрыть уведомление" @click="app.ui.toast = ''"><X class="sm"/></IconButton>
+    <span>{{ t(app.ui.toast) }}</span>
+    <IconButton :label="t('accounts.dismiss')" @click="app.ui.toast = ''"><X class="sm"/></IconButton>
   </div>
 </template>
 

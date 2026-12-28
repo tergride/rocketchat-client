@@ -1,6 +1,9 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    OnceLock,
+};
 use tauri::{
-    menu::MenuBuilder,
+    menu::{MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, WindowEvent,
 };
@@ -8,7 +11,22 @@ use tauri::{
 const ID: &str = "rcclient-tray";
 
 #[derive(Default)]
-pub struct TrayState(AtomicBool);
+pub struct TrayState {
+    enabled: AtomicBool,
+    items: OnceLock<TrayItems>,
+}
+
+struct TrayItems {
+    open: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct TrayLabels {
+    open: String,
+    quit: String,
+    title: String,
+}
 
 pub fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -21,7 +39,7 @@ pub fn show(app: &AppHandle) {
 pub fn handle_window(window: &tauri::Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
         if window.label() == "main"
-            && window.state::<TrayState>().0.load(Ordering::Acquire)
+            && window.state::<TrayState>().enabled.load(Ordering::Acquire)
             && window.hide().is_ok()
         {
             api.prevent_close();
@@ -63,11 +81,15 @@ pub async fn tray_available() -> bool {
     true
 }
 
-fn build_icon(app: &AppHandle) -> tauri::Result<tauri::tray::TrayIcon> {
+fn build_icon(app: &AppHandle, labels: &TrayLabels) -> tauri::Result<tauri::tray::TrayIcon> {
+    let items = TrayItems {
+        open: MenuItem::with_id(app, "tray-open", &labels.open, true, None::<&str>)?,
+        quit: MenuItem::with_id(app, "tray-quit", &labels.quit, true, None::<&str>)?,
+    };
     let menu = MenuBuilder::new(app)
-        .text("tray-open", "Открыть Rocket.Chat Client")
+        .item(&items.open)
         .separator()
-        .text("tray-quit", "Завершить работу")
+        .item(&items.quit)
         .build()?;
     let mut builder = TrayIconBuilder::with_id(ID)
         .menu(&menu)
@@ -75,7 +97,9 @@ fn build_icon(app: &AppHandle) -> tauri::Result<tauri::tray::TrayIcon> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray-open" => show(app),
             "tray-quit" => {
-                app.state::<TrayState>().0.store(false, Ordering::Release);
+                app.state::<TrayState>()
+                    .enabled
+                    .store(false, Ordering::Release);
                 app.exit(0);
             }
             _ => {}
@@ -95,14 +119,20 @@ fn build_icon(app: &AppHandle) -> tauri::Result<tauri::tray::TrayIcon> {
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
-    builder.build(app)
+    let icon = builder.build(app)?;
+    let _ = app.state::<TrayState>().items.set(items);
+    Ok(icon)
 }
 
 #[tauri::command]
-pub fn configure_tray(app: AppHandle, enabled: bool, unread: u32) -> Result<(), &'static str> {
+pub fn configure_tray(
+    app: AppHandle,
+    enabled: bool,
+    labels: TrayLabels,
+) -> Result<(), &'static str> {
     let state = app.state::<TrayState>();
     if !enabled {
-        if state.0.swap(false, Ordering::AcqRel) {
+        if state.enabled.swap(false, Ordering::AcqRel) {
             // Signing out of the last session must not leave the window inaccessible.
             show(&app);
             if let Some(icon) = app.tray_by_id(ID) {
@@ -111,18 +141,29 @@ pub fn configure_tray(app: AppHandle, enabled: bool, unread: u32) -> Result<(), 
         }
         return Ok(());
     }
+    // Keep the installed menu and update its items in place, including on Linux.
     let icon = match app.tray_by_id(ID) {
-        Some(icon) => icon,
-        None => build_icon(&app).map_err(|_| "tray-unavailable")?,
+        Some(icon) => {
+            if let Some(items) = state.items.get() {
+                if items.open.text().ok().as_ref() != Some(&labels.open) {
+                    items
+                        .open
+                        .set_text(&labels.open)
+                        .map_err(|_| "tray-unavailable")?;
+                    items
+                        .quit
+                        .set_text(&labels.quit)
+                        .map_err(|_| "tray-unavailable")?;
+                }
+            }
+            icon
+        }
+        None => build_icon(&app, &labels).map_err(|_| "tray-unavailable")?,
     };
-    if !state.0.load(Ordering::Acquire) {
+    if !state.enabled.load(Ordering::Acquire) {
         icon.set_visible(true).map_err(|_| "tray-unavailable")?;
-        state.0.store(true, Ordering::Release);
+        state.enabled.store(true, Ordering::Release);
     }
-    let title = match unread {
-        0 => "Rocket.Chat Client".to_owned(),
-        count => format!("Rocket.Chat Client · Непрочитанных: {count}"),
-    };
-    let _ = icon.set_tooltip(Some(title));
+    let _ = icon.set_tooltip(Some(labels.title));
     Ok(())
 }

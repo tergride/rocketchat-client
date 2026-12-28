@@ -1,6 +1,7 @@
+import { t } from '../i18n'
 import type { Attachment, MediaKind, Message, Presence, Room, Server, ThreadPreference, User } from '../domain/model'
 import { preview } from '../domain/history'
-import { ClientError } from './errors'
+import { ClientError } from '../domain/errors'
 
 export type Json = Record<string, unknown>
 export const object = (value: unknown): Json => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {}
@@ -84,15 +85,15 @@ export function mediaKind(type: string): MediaKind {
 
 export function decodeFile(file: Json, extra: Json = {}): Attachment | undefined {
   const id = string(file._id) || string(extra.fileId)
-  const name = string(file.name) || string(extra.title) || 'Вложение'
+  const name = string(file.name) || string(extra.title)
   const url = string(extra.title_link) || string(extra.image_url) || string(extra.audio_url)
     || string(extra.video_url) || string(file.url) || string(file.path)
-    || (id ? `/file-upload/${encodeURIComponent(id)}/${encodeURIComponent(name)}` : '')
+    || (id ? `/file-upload/${encodeURIComponent(id)}/${encodeURIComponent(name || id)}` : '')
   if (!url || !url.startsWith('/') && !id && !extra.title_link_download) return
   const type = string(file.type) || string(extra.image_type) || string(extra.audio_type)
     || string(extra.video_type) || 'application/octet-stream'
   return {
-    id: id || undefined, name, url, type,
+    id: id || undefined, name: name || t('common.attachment'), url, type,
     kind: mediaKind(type),
     size: number(file.size) || number(extra.image_size) || number(extra.audio_size) || number(extra.video_size),
     thumb: string(extra.image_preview) || string(extra.thumb_url) || undefined,
@@ -130,13 +131,13 @@ export function availableFiles(data: Json, removed: Message['removedFiles']) {
 }
 
 const notices: Record<string, string> = {
-  uj: 'присоединился к комнате', ul: 'покинул комнату', au: 'добавил участника',
-  ru: 'удалил участника', r: 'переименовал комнату', 'room-changed-topic': 'изменил тему',
-  'room-changed-description': 'изменил описание', 'room-changed-announcement': 'обновил объявление',
-  'message_pinned': 'закрепил сообщение', 'message_removed': 'удалил сообщение',
-  'discussion-created': 'создал обсуждение', 'room-archived': 'перенёс комнату в архив',
-  'room_e2e_enabled': 'включил сквозное шифрование', 'room_e2e_disabled': 'выключил сквозное шифрование',
-  'room-unarchived': 'восстановил комнату', 'e2e': 'Зашифрованное сообщение',
+  uj: 'events.joined', ul: 'events.left', au: 'events.added',
+  ru: 'events.removed', r: 'events.renamed', 'room-changed-topic': 'events.topic',
+  'room-changed-description': 'events.description', 'room-changed-announcement': 'events.announcement',
+  'message_pinned': 'events.pinned', 'message_removed': 'events.deleted',
+  'discussion-created': 'events.discussion', 'room-archived': 'events.archived',
+  'room_e2e_enabled': 'events.encrypted', 'room_e2e_disabled': 'events.decrypted',
+  'room-unarchived': 'events.restored', 'e2e': 'common.encrypted',
 }
 
 export function decodeMessage(value: unknown, userId: string): Message {
@@ -158,7 +159,7 @@ export function decodeMessage(value: unknown, userId: string): Message {
     edited: !!data.editedAt, pinned: data.pinned === true, encrypted,
     ciphertext: encrypted ? data.content ?? data.msg : undefined,
     starred: data.starred === true || array(data.starred).some(item => object(item)._id === userId),
-    system: type === 'rm' ? 'удалил сообщение' : encrypted ? undefined : notices[type],
+    system: type === 'rm' ? 'events.deleted' : encrypted ? undefined : notices[type],
     discussionId: type === 'discussion-created' ? string(data.drid) || undefined : undefined,
     removedFiles: removed, reactions: type === 'rm' ? [] : reactions,
     attachments: encrypted ? [] : availableFiles(data, removed),
@@ -187,8 +188,8 @@ export function decodeRooms(rooms: Json[], subs: Json[], user: User): Room[] {
     const title = string(sub.fname) || string(room.fname) || name
     const last = object(room.lastMessage)
     const encrypted = room.encrypted === true || sub.encrypted === true
-    let lastText = ''
-    if (encrypted || last.t === 'e2e') lastText = 'Зашифрованное сообщение'
+    let lastText: Room['lastText'] = ''
+    if (encrypted || last.t === 'e2e') lastText = { key: 'common.encrypted' }
     else if (last._id && last.ts && object(last.u)._id && last.rid === id) lastText = preview(decodeMessage(last, user.id))
     const roles = strings(sub.roles)
     const writable = roles.some(role => role === 'owner' || role === 'moderator') || strings(room.unmuted).includes(user.username)

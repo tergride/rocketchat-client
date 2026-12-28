@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Outbox } from '../src/domain/outbox'
 import type { Outgoing } from '../src/domain/model'
-import { ClientError } from '../src/rocket/errors'
+import { ClientError } from '../src/domain/errors'
 import { message, post, room } from './fixtures'
 
 function setup(queue: Outgoing[], writable = true, maxFile = 0) {
@@ -13,6 +13,7 @@ function setup(queue: Outgoing[], writable = true, maxFile = 0) {
   const confirmed = vi.fn()
   const failed = vi.fn()
   const outbox = new Outbox({
+      attachmentName: () => 'Вложение',
     client: { send, get, upload: vi.fn(), changes, serverTime: () => 600000 }, queue, ready: () => true, userId: 'alice',
     limits: () => ({ maxFile, maxMessage: 0 }),
     room: id => room(id, { readOnly: !writable }), confirmed, failed, changed() {},
@@ -28,6 +29,7 @@ describe('file policy in encrypted rooms', () => {
     const queue: Outgoing[] = []
     const disk = { enqueue: vi.fn(), posts: vi.fn(), savePost: vi.fn(), copy: vi.fn(), removePost: vi.fn() }
     const outbox = new Outbox({
+      attachmentName: () => 'Вложение',
       client: { send: vi.fn(), get: vi.fn(), upload: vi.fn(), changes: vi.fn() }, queue, disk,
       ready: () => false, userId: 'alice', room: id => room(id, { encrypted: true, keyState: 'ready' }),
       limits: () => ({ maxFile: 0, maxMessage: 0, encryption: {
@@ -185,7 +187,7 @@ describe('delivery after losing a response', () => {
     outbox.pump()
     await vi.waitFor(() => expect(queue[0]?.status).toBe('failed'))
     expect(queue[0]?.file).toEqual(file)
-    expect(queue[0]?.reason).toContain('лимит сервера')
+    expect(queue[0]?.reason).toBe('errors.serverLimit')
     expect(send).not.toHaveBeenCalled()
   })
 })

@@ -1,0 +1,8 @@
+{
+  "open": "Open Rocket.Chat Client",
+  "quit": "Quit",
+  "unread": "Unread: {count}",
+  "connection": "Connection",
+  "connected": "Background connection enabled",
+  "silent": "Silent messages"
+}

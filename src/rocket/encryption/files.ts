@@ -1,5 +1,5 @@
 import type { EncryptedFile, Outgoing } from '../../domain/model'
-import { digest } from '../../storage/secure'
+import { digest } from '../../domain/digest'
 import { decode64, encode64 } from '../../domain/base64'
 import { encryptionError } from './codec'
 
@@ -19,10 +19,10 @@ export async function encryptFile(file: Blob, name: string) {
 
 export async function decryptFile(file: Blob, type: string, metadata: EncryptedFile) {
   const counter = decode64(metadata.iv)
-  if (metadata.key.kty !== 'oct' || counter.length !== 16 || !metadata.hash) throw encryptionError('Некорректное описание вложения.')
+  if (metadata.key.kty !== 'oct' || counter.length !== 16 || !metadata.hash) throw encryptionError('errors.metadata')
   const key = await crypto.subtle.importKey('jwk', metadata.key, 'AES-CTR', false, ['decrypt'])
   const plaintext = await crypto.subtle.decrypt({ name: 'AES-CTR', counter, length: 64 }, key, await file.arrayBuffer())
-  if (await hash(plaintext) !== metadata.hash) throw encryptionError('Файл повреждён. Содержимое не показано.')
+  if (await hash(plaintext) !== metadata.hash) throw encryptionError('errors.damaged')
   return new Blob([plaintext], { type })
 }
 
@@ -34,7 +34,7 @@ export function fileInfo(name: string, type: string, metadata: EncryptedFile) {
 
 export function fileMessage(post: Outgoing) {
   const file = post.file
-  if (!file?.encryption || !file.uploadedId || !file.url) throw encryptionError('Нет данных для подтверждения зашифрованного файла.')
+  if (!file?.encryption || !file.uploadedId || !file.url) throw encryptionError('errors.missingConfirmation')
   const { name, type, size } = file
   const info = fileInfo(name, type, file.encryption)
   const group = info.typeGroup || ''

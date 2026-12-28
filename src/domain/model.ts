@@ -73,7 +73,7 @@ export interface Room {
   mentions: number
   lastRead: number
   lastTime: number
-  lastText: string
+  lastText: string | { key: string }
   threadUnread: string[]
   threadMentions?: string[]
   threadsCheckedAt?: number
@@ -262,6 +262,7 @@ export interface Client {
   send(item: Outgoing): Promise<Message>
   upload(item: Outgoing, data: Blob, progress: (percent: number) => void, signal: AbortSignal): Promise<string>
   asset(path: string, limit: number): Promise<Blob>
+  saveAsset?(path: string, limit: number, name: string): Promise<boolean>
   edit(rid: string, id: string, text: string, encrypted?: boolean, shareMentions?: boolean): Promise<Message>
   remove(rid: string, id: string): Promise<void>
   react(id: string, code: string, add: boolean): Promise<void>

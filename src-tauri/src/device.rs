@@ -9,8 +9,13 @@ pub async fn device_status(device: Device<'_>) -> Result<Status, Failure> {
 }
 
 #[tauri::command]
-pub async fn device_background(device: Device<'_>, enable: bool) -> Result<(), Failure> {
-    device.background(enable).await
+pub async fn device_background(
+    device: Device<'_>,
+    enable: bool,
+    channel: String,
+    body: String,
+) -> Result<(), Failure> {
+    device.background(enable, &channel, &body).await
 }
 
 #[tauri::command]

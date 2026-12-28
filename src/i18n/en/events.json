@@ -1,0 +1,17 @@
+{
+  "joined": "joined the room",
+  "left": "left the room",
+  "added": "added a member",
+  "removed": "removed a member",
+  "renamed": "renamed the room",
+  "topic": "changed the topic",
+  "description": "changed the description",
+  "announcement": "updated the announcement",
+  "pinned": "pinned a message",
+  "deleted": "deleted a message",
+  "discussion": "created a discussion",
+  "archived": "archived the room",
+  "encrypted": "enabled end-to-end encryption",
+  "decrypted": "disabled end-to-end encryption",
+  "restored": "unarchived the room"
+}

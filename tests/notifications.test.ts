@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { clearNotifications, reserveNotice } from '../src/app/notifications'
+import { clearNotifications, reserveNotice } from '../src/app/sessions/notifications'
 import { accountDefaults, notificationText, type AccountSettings } from '../src/domain/settings'
 
 describe('notification privacy and routing', () => {
   const format = (settings: Partial<AccountSettings>, locked: boolean) =>
-    notificationText({ ...accountDefaults(), ...settings }, 'Канал', 'Алиса', 'Закрытый текст', locked)
+    notificationText({ ...accountDefaults(), ...settings }, 'Канал', 'Алиса', 'Закрытый текст', locked, 'Новое сообщение')
 
   it('uses the stricter mode while locked without changing the normal preference', () => {
     const full = { title: 'Алиса · Канал', body: 'Закрытый текст' }
@@ -17,7 +17,7 @@ describe('notification privacy and routing', () => {
     expect(format({ mode: 'sender', locked: 'private' }, true)).toEqual(privateText)
     expect(format({ locked: 'hidden' }, true)).toBeNull()
     expect(format({ locked: 'hidden' }, false)).toEqual(full)
-    expect(notificationText(accountDefaults(), '', '', '', false)).toEqual(privateText)
+    expect(notificationText(accountDefaults(), '', '', '', false, 'Новое сообщение')).toEqual(privateText)
   })
 
   it('coalesces repeated events within one account and room, even after a tap', async () => {

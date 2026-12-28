@@ -25,14 +25,16 @@ class ConnectionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val channel = "rc_connection"
+        val channelName = intent?.getStringExtra("channel") ?: return START_NOT_STICKY
+        val body = intent.getStringExtra("body") ?: return START_NOT_STICKY
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(NotificationChannel(channel, "Подключение", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel(channel, channelName, NotificationManager.IMPORTANCE_LOW))
         }
         val notice = NotificationCompat.Builder(this, channel)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle("Rocket.Chat Client")
-            .setContentText("Включено фоновое подключение")
+            .setContentText(body)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)

@@ -6,7 +6,8 @@
 
 ## Запуск
 
-Для разработки нужны Node.js от 22.12, npm, Rust от 1.92 и
+Для разработки используйте Node.js 24.x. Также поддерживаются 22.x от 22.18 и версии от 26.
+Нужны npm, Rust от 1.92 и
 [системные инструменты Tauri](https://v2.tauri.app/start/prerequisites/) для выбранной ОС.
 В каталоге проекта выполните
 
@@ -14,6 +15,11 @@
 npm ci
 npm run desktop
 ```
+
+Язык можно выбрать на экране входа или в разделе **Настройки → Основные → Оформление → Язык интерфейса**.
+В режиме **Как в системе** для русскоязычной системы используется русский, для остальных — английский.
+Можно выбрать **Русский** или **English** вручную. Выбор применяется сразу ко всем аккаунтам на устройстве
+и сохраняется после выхода. Язык профиля Rocket.Chat и текст переписки остаются прежними.
 
 На стартовом экране выберите **Открыть демо** для работы с примерами без учётной записи.
 Для входа укажите адрес рабочего пространства, например `https://chat.example.org/team`.
@@ -45,12 +51,13 @@ npm run desktop
 | Команда | Результат |
 | --- | --- |
 | `npm run dev` | Демо в браузере через Vite. В режиме разработки разрешён доступ к локальному тестовому API |
+| `npm run check` | ESLint, проверка типов, сборка интерфейса и Vitest |
 | `npm run build` | Проверка типов и сборка интерфейса в `dist/` |
 | `npm run build:desktop` | Исполняемый файл для текущей ОС в `src-tauri/target/release/` без создания установщика |
 | `npm run build:windows` | Установщик NSIS для текущего пользователя Windows в `src-tauri/target/release/bundle/nsis/` |
 | `npm run build:linux` | Пакет Debian для текущей Linux-системы в `src-tauri/target/release/bundle/deb/` |
 | `npm test` | Тесты Vitest |
-| `cargo test --manifest-path src-tauri/Cargo.toml` | Проверки нативной части |
+| `npm run check:native` | Rustfmt, Clippy и тесты нативной части |
 
 Для Android подготовьте JDK, Android SDK, NDK и цели Rust
 `aarch64-linux-android`, `armv7-linux-androideabi` и `x86_64-linux-android`.

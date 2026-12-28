@@ -1,14 +1,22 @@
 import { attachmentMode, canWrite, draftKey, newId } from './history'
 import { sharedMentions } from './mentions'
 import type { Client, Message, Outgoing, Room, Server } from './model'
-import { ClientError, problem } from '../rocket/errors'
-import type { AccountStorage } from '../storage/database'
+import { ClientError, problem } from './errors'
+
+export interface OutboxStorage {
+  enqueue(posts: { item: Outgoing; data?: Blob }[], limitMB: number, draft?: string): Promise<void>
+  posts(): Promise<Outgoing[]>
+  savePost(post: Outgoing): Promise<void>
+  copy(id: string): Promise<Blob | undefined>
+  removePost(id: string): Promise<void>
+}
 
 export interface Delivery {
   client: Pick<Client, 'send' | 'get' | 'changes' | 'upload' | 'serverTime'>
-  disk?: Pick<AccountStorage, 'enqueue' | 'posts' | 'savePost' | 'copy' | 'removePost'>
+  disk?: OutboxStorage
   queue: Outgoing[]
   userId: string
+  attachmentName(): string
   ready(): boolean
   limits?(): Pick<Server, 'maxFile' | 'maxMessage' | 'readOnly' | 'encryption'> & { threads?: boolean }
   refreshLimits?(): Promise<void>
@@ -28,13 +36,13 @@ interface Compose {
   limitMB: number
 }
 
-const unknownResult = 'Результат неизвестен. Сверьте сообщение с сервером перед повтором.'
+const unknownResult = 'errors.uncertain'
 const retryable = ['offline', 'server', 'rate']
 
-export function outgoingFilename(file: Pick<File, 'name' | 'type'>) {
+export function outgoingFilename(file: Pick<File, 'name' | 'type'>, fallback: string) {
   if (file.name.trim()) return file.name
   const image = /^image\/(png|jpe?g|gif|webp|bmp|avif)(?:;|$)/i.exec(file.type)?.[1]?.toLowerCase()
-  return image ? 'Вложение.' + (image === 'jpeg' ? 'jpg' : image) : 'Вложение'
+  return image ? fallback + '.' + (image === 'jpeg' ? 'jpg' : image) : fallback
 }
 
 export class Outbox {
@@ -50,7 +58,7 @@ export class Outbox {
     if (this.stopped) return
     for (const post of saved.sort((a, b) => a.created - b.created)) {
       if (post.status === 'sending') post.status = 'waiting'
-      if (post.file) post.file.name = outgoingFilename(post.file)
+      if (post.file) post.file.name = outgoingFilename(post.file, this.io.attachmentName())
       post.progress = undefined
       this.io.queue.push(post)
     }
@@ -64,7 +72,7 @@ export class Outbox {
     const baseTime = Math.max(last + 1, Date.now())
     const policy = this.io.limits?.().encryption
     const mode = attachmentMode(room.encrypted, policy)
-    if (input.files.length && mode === 'blocked') throw new ClientError('denied', 'Сервер запрещает отправку вложений без шифрования.')
+    if (input.files.length && mode === 'blocked') throw new ClientError('denied', 'errors.fileEncryption')
     const openFile = room.encrypted && mode === 'plain'
     const shareMentions = room.encrypted && !!sharedMentions(text, policy)
     // mediaConfirm accepts neither tshow nor e2eMentions. Never send a protected caption in the clear.
@@ -72,18 +80,18 @@ export class Outbox {
     const parts = !input.files.length || split ? [undefined, ...input.files] : input.files
     const entries = parts.map((file, index) => {
       if (file && (!file.size || input.maxFile > 0 && file.size > input.maxFile)) {
-        throw new ClientError('large', file.size ? 'Файл превышает лимит сервера.' : 'Нельзя отправить пустой файл.')
+        throw new ClientError('large', file.size ? 'errors.fileSize' : 'errors.emptyFile')
       }
       const item: Outgoing = {
         rid: input.rid, id: newId(), created: baseTime + index, text: index === 0 ? text : '',
         status: 'waiting', attempts: 0, thread: input.thread, mirror: file && input.thread ? false : input.mirror,
         secure: room.encrypted, shareMentions: !file && shareMentions || undefined,
-        file: file && { name: outgoingFilename(file), size: file.size, type: file.type, withoutE2EE: openFile || undefined },
+        file: file && { name: outgoingFilename(file, this.io.attachmentName()), size: file.size, type: file.type, withoutE2EE: openFile || undefined },
       }
       return { item, data: file }
     })
     if (!this.io.disk && !this.io.ready()) {
-      throw new ClientError('storage', 'Защищённое хранилище недоступно. Для отправки требуется сеть.')
+      throw new ClientError('storage', 'errors.requireNetwork')
     }
     await this.io.disk?.enqueue(entries, input.limitMB, draftKey(input.rid, input.thread))
     if (this.stopped) return
@@ -97,11 +105,11 @@ export class Outbox {
 
   private requireWritable(rid: string, secure?: boolean) {
     const room = this.io.room(rid)
-    if (!room) throw new ClientError('denied', 'Комната больше недоступна.')
+    if (!room) throw new ClientError('denied', 'errors.roomUnavailable')
     const reason = canWrite(room, this.io.limits?.().readOnly)
     if (reason) throw new ClientError('denied', reason)
     if (secure !== undefined && secure !== room.encrypted) {
-      throw new ClientError('denied', 'Режим шифрования изменился. Отмените отправку и создайте сообщение заново.')
+      throw new ClientError('denied', 'errors.modeChanged')
     }
     return room
   }
@@ -115,7 +123,7 @@ export class Outbox {
     const item = this.io.queue.find(entry => entry.id === id)
     if (!item || item.verify || item.file?.withoutE2EE || item.status === 'sending' || !text.trim() && !item.file) return
     const notify = item.secure && !!sharedMentions(text, this.io.limits?.().encryption)
-    if (item.file && notify) throw new ClientError('denied', 'Отправьте упоминание отдельным сообщением.')
+    if (item.file && notify) throw new ClientError('denied', 'errors.separateMention')
     const changed: Outgoing = { ...item, text: text.trim(), shareMentions: notify || undefined }
     await this.io.disk?.savePost(changed)
     item.text = changed.text
@@ -184,7 +192,7 @@ export class Outbox {
       this.active.set(item.id, controller)
       void this.deliver(item, controller.signal).catch(error => {
         item.status = item.verify ? 'uncertain' : 'failed'
-        item.reason = problem(error).message
+        item.reason = problem(error).key
         this.io.failed(problem(error))
       }).finally(() => {
         this.active.delete(item.id)
@@ -214,7 +222,7 @@ export class Outbox {
   }
 
   private async checkThread(rid: string, root: string) {
-    if (this.io.limits?.().threads === false) throw new ClientError('denied', 'Сервер отключил треды. Ответ сохранён в очереди.')
+    if (this.io.limits?.().threads === false) throw new ClientError('denied', 'errors.threadsDisabled')
     // Rocket.Chat can accept a stale tmid even after the original message has been deleted.
     try {
       const source = await this.io.client.get(root)
@@ -222,7 +230,7 @@ export class Outbox {
     } catch (error) {
       if (!['denied', 'missing'].includes(problem(error).reason)) throw error
     }
-    throw new ClientError('denied', 'Исходное сообщение недоступно. Ответ сохранён в очереди.')
+    throw new ClientError('denied', 'errors.threadMissing')
   }
 
   private async deliver(item: Outgoing, signal: AbortSignal) {
@@ -243,7 +251,7 @@ export class Outbox {
         const limits = this.io.limits?.()
         if (limits && (limits.maxFile > 0 && (item.file?.size ?? 0) > limits.maxFile ||
           limits.maxMessage > 0 && item.text.length > limits.maxMessage)) {
-          throw new ClientError('large', 'Сообщение или вложение превышает текущий лимит сервера.')
+          throw new ClientError('large', 'errors.serverLimit')
         }
         if (item.thread) {
           await this.checkThread(item.rid, item.thread)
@@ -252,7 +260,7 @@ export class Outbox {
         if (item.file && !item.file.uploadedId) {
           const data = await this.io.disk?.copy(item.id) ?? this.copies.get(item.id)
           signal.throwIfAborted()
-          if (!data) throw new ClientError('storage', 'Копия вложения недоступна.')
+          if (!data) throw new ClientError('storage', 'errors.copyMissing')
           this.requireWritable(item.rid, item.secure)
           item.progress = 0
           item.file.uploadedId = await this.io.client.upload(item, data, percent => { item.progress = percent }, signal)
@@ -286,7 +294,7 @@ export class Outbox {
         delete item.file.encryption
       }
       item.attempts++
-      item.reason = failure.message
+      item.reason = failure.key
       item.progress = undefined
       if (failure.reason === 'expired') {
         item.status = 'waiting'

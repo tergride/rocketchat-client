@@ -49,6 +49,7 @@
   --radius-surface: 6px;
   --radius-dialog: 8px;
   --radius-art: 10px;
+  --radius-pill: 999px;
   --radius-circle: 50%;
 
   --font-ui: 'Inter Variable', 'Segoe UI', sans-serif;
@@ -87,11 +88,24 @@
   --space-24: 24px;
   --space-32: 32px;
 
+  --icon-inline: 16px;
   --icon-sm: 15px;
   --icon-md: 18px;
   --icon-lg: 21px;
   --icon-button: 34px;
+  --control-mini: 26px;
+  --control-list: 38px;
   --control-sm: 34px;
+  --switch-width: 36px;
+  --switch-height: 20px;
+  --check-size: 17px;
+  --room-symbol: 39px;
+  --menu-width: 202px;
+  --layer-popover: 20;
+  --line-label: 1.3;
+  --line-helper: 1.45;
+  --line-message: 1.52;
+  --opacity-disabled: .48;
   --control-md: 42px;
   --control-lg: 48px;
   --editor-control: 36px;

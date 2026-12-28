@@ -45,6 +45,8 @@ class TapArgs {
 @InvokeArg
 class BackgroundArgs {
     var enable: Boolean = false
+    lateinit var channel: String
+    lateinit var body: String
 }
 
 @TauriPlugin
@@ -99,8 +101,11 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun background(invoke: Invoke) {
         try {
+            val args = invoke.parseArgs(BackgroundArgs::class.java)
             val intent = Intent(activity, ConnectionService::class.java)
-            if (invoke.parseArgs(BackgroundArgs::class.java).enable) {
+            if (args.enable) {
+                intent.putExtra("channel", args.channel)
+                intent.putExtra("body", args.body)
                 ContextCompat.startForegroundService(activity, intent)
             } else {
                 activity.stopService(intent)

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { Feeds } from '../src/app/history'
+import { Feeds } from '../src/app/messages/history'
 import type { Client, HistoryPage, Page } from '../src/domain/model'
 import { message, room } from './fixtures'
 

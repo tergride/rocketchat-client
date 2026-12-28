@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import { openDB } from 'idb'
 import { afterEach, describe, expect, it } from 'vitest'
 import { draftKey } from '../src/domain/history'
 import { defaults, MB } from '../src/domain/settings'
@@ -37,7 +38,7 @@ describe('account records', () => {
     const { alice } = await setup()
     const sync = { rid: 'general', viewed: Date.now(), since: 500, more: false }
     await alice.saveChanges(sync, [message('secure', { encrypted: true, unlocked: true })])
-    expect(await alice.messages('general')).toEqual([])
+    expect((await alice.messagePage('general')).messages).toEqual([])
     await alice.saveRooms([room('general', { encrypted: true, keyState: 'ready' })])
     expect((await alice.rooms())?.[0]?.keyState).toBeUndefined()
   })
@@ -64,8 +65,8 @@ describe('account records', () => {
     await alice.saveMedia('general', '/file-upload/image/a', 'image', content)
     await db.clear('history', alice.account)
     await db.clear('image')
-    expect(await bob.messages('general')).toHaveLength(1)
-    expect(await alice.messages('general')).toHaveLength(0)
+    expect((await bob.messagePage('general')).messages).toHaveLength(1)
+    expect((await alice.messagePage('general')).messages).toHaveLength(0)
     await db.close()
     const restarted = new DeviceStorage(name)
     devices.push(restarted)
@@ -96,7 +97,47 @@ describe('account records', () => {
     await alice.saveChanges(old, [message('hello', { text: 'Изменено позже', updated: Date.now() })])
     await bob.saveChanges({ ...old, viewed: Date.now() }, [message()])
     await db.trim({ ...defaults(), historyDays: 1 })
-    expect(await alice.messages('general')).toHaveLength(0)
-    expect(await bob.messages('general')).toHaveLength(1)
+    expect((await alice.messagePage('general')).messages).toHaveLength(0)
+    expect((await bob.messagePage('general')).messages).toHaveLength(1)
   })
+})
+
+it('pages equal timestamps without gaps, keeps edits and updates room age without touching every message', async () => {
+  const { db, alice, bob } = await setup()
+  const sync = { rid: 'general', viewed: 100, since: 500, more: false }
+  const items = Array.from({ length: 331 }, (_, i) => message(String(i), { time: 100 + Math.floor(i / 200) }))
+  await alice.saveChanges(sync, items)
+  await bob.saveChanges(sync, [message('foreign')])
+  const first = await alice.messagePage(sync.rid)
+  expect(first.messages).toHaveLength(160)
+  expect(first.next).toBeDefined()
+  const rest: string[] = []
+  for await (const page of alice.messagePages(sync.rid, first.next)) {
+    rest.push(...page.messages.map(m => m.id))
+  }
+  expect(rest.length).toBe(171)
+  expect(new Set([...first.messages.map(m => m.id), ...rest])).toEqual(new Set(items.map(m => m.id)))
+  await alice.saveChanges({ ...sync, viewed: Date.now() }, [], ['0'])
+  await db.trim({ ...defaults(), historyDays: 1 })
+  expect((await alice.messagePage(sync.rid)).messages).toHaveLength(160)
+  expect((await bob.messagePage(sync.rid)).messages).toHaveLength(0)
+})
+
+it('opens a v2 database without resetting its registry or dropping cache metadata', async () => {
+  const name = crypto.randomUUID()
+  const existing = await openDB(name, 2, {
+    upgrade(db) {
+      db.createObjectStore('registry')
+      db.createObjectStore('meta', { keyPath: 'id' })
+      db.createObjectStore('body')
+      db.createObjectStore('previewKeys')
+    },
+  })
+  await existing.put('registry', 'snapshot', 'accounts')
+  await existing.put('meta', { id: 'key', group: 'room', time: 1 })
+  existing.close()
+  const db = new DeviceStorage(name)
+  devices.push(db)
+  expect(await db.registry()).toBe('snapshot')
+  expect((await db.historyPage('room')).rows.map(row => row.id)).toEqual(['key'])
 })

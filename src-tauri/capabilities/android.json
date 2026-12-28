@@ -1,0 +1,12 @@
+{
+  "identifier": "android",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": [
+    "allow-device-status",
+    "allow-device-background",
+    "allow-device-notify",
+    "allow-device-clear-notices",
+    "allow-device-watch-notices"
+  ]
+}
