@@ -50,7 +50,7 @@ export class ClientApp {
   readonly ui = reactive({
     selected: '', initializing: true, signingOut: false, trayAvailable: false, dialog: '' as Dialog, tab: 'general' as SettingsTab,
     target: '', parentMessage: '', mobileRoom: false, toast: '', showSearch: false, usage: [] as Usage[],
-    compact: window.matchMedia('(max-width: 760px)').matches,
+    compact: false,
     cacheVersion: 0,
   })
   private noticeTimer?: ReturnType<typeof setTimeout>
@@ -156,8 +156,6 @@ export class ClientApp {
     this.ui.initializing = false
     if (!android && isTauri()) void this.setupTray()
     this.persist()
-    const narrow = window.matchMedia('(max-width: 760px)')
-    narrow.addEventListener('change', () => { this.ui.compact = narrow.matches })
     const refresh = () => { for (const ws of this.sessions.values()) if (!ws.demo) void ws.reconnect() }
     window.addEventListener('online', refresh)
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })

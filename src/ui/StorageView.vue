@@ -4,6 +4,10 @@ import { app } from '../app/store'
 import { mediaNames, mediaTypes, sizeLabel, type Preferences } from '../domain/settings'
 import type { MediaKind } from '../domain/model'
 import { problem } from '../rocket/errors'
+import ActionButton from './ActionButton.vue'
+import FormActions from './FormActions.vue'
+import Notice from './Notice.vue'
+import SettingRow from './SettingRow.vue'
 
 const prefs = app.preferences
 const usage = computed(() => app.ui.usage)
@@ -36,38 +40,40 @@ function label(account: string) {
   </div>
   <details v-for="u of usage" :key="u.account">
     <summary>{{ label(u.account) }} · {{ sizeLabel(u.history + u.media + u.outbox) }}</summary>
-    <div class="setting">История сообщений <b>{{ sizeLabel(u.history) }}</b></div>
-    <div v-for="type in mediaTypes" :key="type" class="setting">{{ mediaNames[type] }}<b>{{ sizeLabel(u.byType[type]) }}</b></div>
-    <div class="setting">Исходящие файлы <b>{{ sizeLabel(u.outbox) }}</b></div>
+    <SettingRow display label="История сообщений"><b>{{ sizeLabel(u.history) }}</b></SettingRow>
+    <SettingRow v-for="type in mediaTypes" :key="type" display :label="mediaNames[type]">
+      <b>{{ sizeLabel(u.byType[type]) }}</b>
+    </SettingRow>
+    <SettingRow display label="Исходящие файлы"><b>{{ sizeLabel(u.outbox) }}</b></SettingRow>
   </details>
   <h3>Очистка кэша</h3>
-  <label class="setting">Аккаунт
+  <SettingRow label="Аккаунт">
     <select v-model="key" @change="confirming = false"><option value="">Все аккаунты</option><option v-for="u of usage" :key="u.account" :value="u.account">{{ label(u.account) }}</option></select>
-  </label>
-  <label class="setting">Данные
+  </SettingRow>
+  <SettingRow label="Данные">
     <select v-model="kind" @change="confirming = false"><option v-for="(labelText, value) in categories" :key="value" :value="value">{{ labelText }}</option></select>
-  </label>
+  </SettingRow>
   <p class="help">На сервере ничего не изменится. Черновики, исходящие сообщения и сохранённые вручную файлы останутся на устройстве.</p>
-  <div class="actions">
-    <button v-if="confirming" class="btn small" @click="confirming = false">Отмена</button>
-    <button v-if="confirming" class="btn negative small" @click="clear">Подтвердить очистку</button>
-    <button v-else class="btn small danger" @click="confirming = true">Очистить кэш</button>
+  <FormActions v-if="confirming" small destructive @cancel="confirming = false" @confirm="clear">Подтвердить очистку</FormActions>
+  <div v-else class="actions">
+    <ActionButton small variant="danger" @click="confirming = true">Очистить кэш</ActionButton>
   </div>
-  <p v-if="error" class="note error">{{ error }}</p>
+  <Notice v-if="error" tone="error">{{ error }}</Notice>
   <h3>Общие лимиты</h3>
   <p class="help">Укажите 0, чтобы отключить отдельный лимит.</p>
-  <label v-for="limit of limits" :key="limit.key" class="setting">
-    {{ limit.label }}
+  <SettingRow v-for="limit of limits" :key="limit.key" :label="limit.label">
     <input class="input" type="number" min="0" step="1" :value="prefs[limit.key]"
       @change="prefs[limit.key] = Math.max(0, Math.round(($event.target as HTMLInputElement).valueAsNumber || 0))" />
-  </label>
+  </SettingRow>
 </template>
 
 <style scoped>
-.usage { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; border-radius: 11px; background: var(--fill); padding: 14px 10px; margin-bottom: 13px; }
-.usage span { font-size: 12px; color: var(--secondary); text-align: center; }
-.usage b { display: block; font-size: 15px; color: var(--ink); margin-top: 3px; }
-.input { width: 106px; min-height: 35px; padding: 6px 10px; font-size: 13px; }
-details { padding: 7px 0; font-size: 13px; }
-summary { cursor: pointer; font-weight: 550; overflow-wrap: anywhere; }
+.usage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-8);
+  border-radius: var(--radius-surface); background: var(--fill); padding: var(--space-14) var(--space-10);
+  margin-bottom: var(--space-12); }
+.usage span { overflow-wrap: anywhere; font-size: var(--text-caption); color: var(--secondary); text-align: center; }
+.usage b { display: block; font-size: var(--text-large); color: var(--ink); margin-top: var(--space-4); }
+.input { width: 106px; }
+details { padding: var(--space-8) 0; font-size: var(--text-small); }
+summary { cursor: pointer; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
 </style>

@@ -2,6 +2,7 @@
 import { LockKeyhole, Plus } from '@lucide/vue'
 import { app } from '../app/store'
 import Avatar from './Avatar.vue'
+import CountBadge from './CountBadge.vue'
 </script>
 
 <template>
@@ -9,10 +10,10 @@ import Avatar from './Avatar.vue'
     <div v-for="group in app.groups" :key="group[0]?.identity.server.url" :class="{ accounts: group.length > 1 }">
       <button v-for="{ identity: p, status } in group" :key="p.key" :title="p.server.name + ' · ' + p.user.username"
         :aria-label="p.server.name + ' · ' + p.user.username" :aria-pressed="app.ui.selected === p.key" @click="app.select(p.key)">
-        <Avatar v-if="group.length > 1" :ws="app.sessions.get(p.key)" :name="p.user.name" :username="p.user.username" :size="36" />
-        <Avatar v-else square :name="p.server.name" :size="40" />
-        <span v-if="status === 'locked'"><LockKeyhole class="sm" /></span>
-        <span v-else-if="app.sessions.get(p.key)?.unread">{{ Math.min(99, app.sessions.get(p.key)!.unread) }}</span>
+        <Avatar v-if="group.length > 1" :ws="app.sessions.get(p.key)" :name="p.user.name" :username="p.user.username" size="list" />
+        <Avatar v-else square :name="p.server.name" />
+        <CountBadge v-if="status === 'locked'" class="badge" aria-label="Войдите снова"><LockKeyhole class="sm"/></CountBadge>
+        <CountBadge v-else-if="app.sessions.get(p.key)?.unread" class="badge" :count="app.sessions.get(p.key)?.unread"/>
       </button>
     </div>
     <button class="add" title="Добавить аккаунт" aria-label="Добавить аккаунт" @click="app.dialog('login')"><Plus class="lg"/></button>
@@ -20,15 +21,18 @@ import Avatar from './Avatar.vue'
 </template>
 
 <style scoped>
-.rail { width: 72px; flex-shrink: 0; background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column;
-  align-items: center; padding: 14px 0; gap: 12px; }
-.rail > div { display: flex; flex-direction: column; border-radius: 23px; gap: 8px; }
-.accounts { padding: 6px; background: var(--canvas); }
-.rail button { position: relative; width: 42px; height: 42px; border-radius: 14px; }
-.rail button[aria-pressed=true]::before { content: ''; position: absolute; left: -15px; background: var(--accent); width: 4px; height: 28px; border-radius: 0 5px 5px 0; }
+.rail { width: 72px; flex-shrink: 0; background: var(--rail); border-right: var(--border-line); display: flex;
+  flex-direction: column;
+  align-items: center; padding: var(--space-14) 0; gap: var(--space-12); }
+.rail > div { display: flex; flex-direction: column; border-radius: var(--radius-dialog); gap: var(--space-8); }
+.accounts { padding: var(--space-6); background: var(--canvas); }
+.rail button { position: relative; width: var(--control-md); height: var(--control-md);
+  border-radius: var(--radius-surface); }
+.rail button[aria-pressed=true]::before { content: ''; position: absolute; left: -15px; background: var(--accent);
+  width: 4px; height: 28px; border-radius: 0 var(--radius-inline) var(--radius-inline) 0; }
 .rail button[aria-pressed=true],.rail button:hover { box-shadow: 0 0 0 2px var(--accent-line); }
-.accounts button { border-radius: 50%; }
-.rail button > span:not(.avatar) { position: absolute; right: -5px; bottom: -4px; display: flex; font-size: 10px; align-items: center; justify-content: center;
-  font-weight: 600; color: white; background: var(--accent); border: 2px solid var(--rail); min-width: 20px; height: 20px; border-radius: 13px; padding: 0 3px; }
+.accounts button { border-radius: var(--radius-circle); }
+.rail .badge { position: absolute; right: -5px; bottom: -4px; padding: 0 var(--space-4);
+  min-width: 20px; min-height: 20px; font-size: var(--text-micro); border: 2px solid var(--rail); }
 .add { background: var(--canvas); color: var(--accent-text); }
 </style>

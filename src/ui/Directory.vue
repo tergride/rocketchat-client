@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { Hash, LoaderCircle, Plus, Search, Users, X } from '@lucide/vue'
+import { Plus, Users } from '@lucide/vue'
 import { app } from '../app/store'
 import type { Workspace } from '../app/workspace'
 import { problem } from '../rocket/errors'
 import type { Directory, User } from '../domain/model'
-import Avatar from './Avatar.vue'
+import ActionButton from './ActionButton.vue'
+import Notice from './Notice.vue'
+import RoomEntry from './RoomEntry.vue'
+import SearchField from './SearchField.vue'
+import Spinner from './Spinner.vue'
+import UserRow from './UserRow.vue'
+
 const props = defineProps<{ ws: Workspace; invite: boolean }>()
 const { ws } = props
 const term = ref('')
@@ -62,31 +68,28 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer) })
 
 <template>
   <div class="directory">
-    <div class="control"><Search/><input v-model="term" data-focus type="search" aria-label="Поиск людей и каналов" :placeholder="invite ? 'Имя или логин' : 'Имя, логин или название канала'"/>
-      <button v-if="term" aria-label="Очистить" @click="term = ''"><X class="sm"/></button>
-    </div>
-    <p v-if="error" class="note error">{{ error }}</p>
+    <SearchField v-model="term" label="Поиск людей и каналов" clear-label="Очистить" autofocus
+      :placeholder="invite ? 'Имя или логин' : 'Имя, логин или название канала'"/>
+    <Notice v-if="error" tone="error">{{ error }}</Notice>
     <p v-if="!term" class="help">{{ invite ? 'Найдите участника рабочего пространства.' : 'Здесь можно начать диалог или присоединиться к открытому каналу.' }}</p>
-    <p v-else-if="loading" class="help"><LoaderCircle class="spinner sm"/></p>
+    <p v-else-if="loading" class="help"><Spinner class="sm" label="Поиск"/></p>
     <p v-else-if="!error && !result.rooms.length && !result.users.length" class="help">Ничего не найдено</p>
-    <button v-for="person in result.users" :key="person.id" class="entry" :disabled="opening" @click="open(person)">
-      <Avatar :ws="ws" :name="person.name" :username="person.username"/>
-      <span class="grow"><b class="clip">{{ person.name }}</b><span class="help clip">@{{ person.username }}</span></span>
+    <UserRow v-for="person in result.users" :key="person.id" :ws="ws" :user="person" class="entry"
+      :disabled="opening" @click="open(person)">
       <Plus v-if="invite"/>
-    </button>
-    <button v-for="room of result.rooms" :key="room.id" class="entry" :disabled="opening" @click="open(undefined, room.id)">
-      <Hash/><span class="grow clip">{{ room.title }}</span><span class="help">{{ ws.findRoom(room.id) ? 'Открыть' : 'Вступить' }}</span>
-    </button>
+    </UserRow>
+    <RoomEntry v-for="room of result.rooms" :key="room.id" :room="room" :joined="!!ws.findRoom(room.id)"
+      class="entry" :disabled="opening" @click="open(undefined, room.id)"/>
     <div v-if="!invite" class="create">
-      <button class="btn" @click="app.dialog('create')"><Plus/> Создать канал</button>
-      <button class="btn" @click="app.dialog('team')"><Users/> Создать команду</button>
+      <ActionButton @click="app.dialog('create')"><Plus/> Создать канал</ActionButton>
+      <ActionButton @click="app.dialog('team')"><Users/> Создать команду</ActionButton>
     </div>
   </div>
 </template>
 
 <style scoped>
-.directory p { margin-top: 13px; }
-.entry { margin-top: 8px; display: flex; text-align: left; width: 100%; padding: 9px; gap: 12px; justify-content: flex-start; }
-.entry:hover { background: var(--hover); }
-.create { margin-top: 19px; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.directory p,.directory .note { margin-top: var(--space-12); }
+.entry { margin-top: var(--space-8); }
+.create { margin-top: var(--space-20); display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-8); }
 </style>

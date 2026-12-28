@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { useAndroidBack } from './androidBack'
+
 const props = defineProps<{ label: string; align?: 'left' | 'right'; above?: boolean; triggerClass?: string }>()
 const expanded = ref(false)
 useAndroidBack(() => expanded.value, 7, hide)
@@ -53,19 +54,21 @@ onBeforeUnmount(hide)
   <button ref="trigger" type="button" :class="triggerClass || 'icon'" :title="label" :aria-label="label"
     aria-haspopup="true" :aria-expanded="expanded" @click="toggle"><slot name="trigger" /></button>
   <Teleport to="body">
-    <div v-if="expanded" ref="menu" class="popup" :aria-label="label" :style="location" @click="hide">
+    <div v-if="expanded" ref="menu" class="popup popover" :aria-label="label" :style="location" @click="hide">
       <slot />
     </div>
   </Teleport>
 </template>
 
 <style>
-.popup { position: fixed; z-index: 20; background: var(--canvas); min-width: 202px; box-shadow: var(--shadow);
-  border: 1px solid var(--line); border-radius: 12px; padding: 5px; max-height: min(80dvh, 560px); max-width: calc(100vw - 16px); overflow: auto; }
-.popup > button { display: flex; width: 100%; justify-content: flex-start; gap: 10px; padding: 9px 11px; min-height: 38px; font-size: 13px; font-weight: 475; }
+.popup { position: fixed; z-index: 20; min-width: 202px; max-height: min(80dvh, 560px);
+  max-width: calc(100vw - var(--space-16)); overflow: auto; }
+.popup > button { display: flex; width: 100%; justify-content: flex-start; gap: var(--space-10);
+  padding: var(--space-8) var(--space-10); min-height: 38px; font-size: var(--text-small);
+  font-weight: var(--weight-label); }
 .popup > button:hover { background: var(--hover); }
 .popup > button.danger:hover { background: var(--danger-bg); }
 .popup > button:focus-visible { outline-offset: -2px; }
 .popup > button svg { width: 16px; height: 16px; }
-.popup hr { border: 0; border-top: 1px solid var(--line); margin: 5px -5px; }
+.popup hr { border: 0; border-top: var(--border-line); margin: var(--space-6) calc(-1 * var(--space-6)); }
 </style>

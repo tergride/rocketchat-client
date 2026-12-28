@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { Check, LogOut, Plus } from '@lucide/vue'
 import { app } from '../app/store'
-import Avatar from './Avatar.vue'
+import ActionButton from './ActionButton.vue'
+import CountBadge from './CountBadge.vue'
+import IconButton from './IconButton.vue'
+import UserRow from './UserRow.vue'
 </script>
 
 <template>
@@ -10,21 +13,20 @@ import Avatar from './Avatar.vue'
       <h4 class="clip">{{ group[0]!.identity.server.name }}</h4>
       <p class="clip help">{{ group[0]!.identity.server.url }}</p>
       <div v-for="profile of group" :key="profile.identity.key" class="account-row flex">
-        <button class="grow entry" @click="app.select(profile.identity.key)">
-          <Avatar :ws="app.sessions.get(profile.identity.key)" :name="profile.identity.user.name" :username="profile.identity.user.username" presence/>
-          <span class="grow"><b class="clip">{{ profile.identity.user.name }}</b><span class="clip help">@{{ profile.identity.user.username }} {{ profile.status === 'locked' ? ' · Войдите снова' : '' }}</span></span>
+        <UserRow :user="profile.identity.user" :ws="app.sessions.get(profile.identity.key)" class="grow entry" presence
+          :detail="profile.status === 'locked' ? '@' + profile.identity.user.username + ' · Войдите снова' : undefined"
+          @click="app.select(profile.identity.key)">
+          <CountBadge v-if="app.sessions.get(profile.identity.key)?.unread" :count="app.sessions.get(profile.identity.key)?.unread"/>
           <Check v-if="profile.identity.key === app.ui.selected" class="selected"/>
-        </button>
-        <button class="icon" title="Выйти" :aria-label="'Выйти из ' + profile.identity.user.username" @click="app.dialog('logout', profile.identity.key)"><LogOut/></button>
+        </UserRow>
+        <IconButton title="Выйти" :label="'Выйти из ' + profile.identity.user.username" @click="app.dialog('logout', profile.identity.key)"><LogOut/></IconButton>
       </div>
     </section>
-    <button class="btn" @click="app.dialog('login')"><Plus/> Добавить аккаунт</button>
+    <ActionButton @click="app.dialog('login')"><Plus/> Добавить аккаунт</ActionButton>
   </div>
 </template>
 
 <style scoped>
-.entry { justify-content: flex-start; text-align: left; padding: 8px; gap: 12px; }
-.account-row { margin-top: 6px; }
-.entry:hover { background: var(--hover); }
+.account-row { margin-top: var(--space-6); }
 .selected { color: var(--accent-text); }
 </style>

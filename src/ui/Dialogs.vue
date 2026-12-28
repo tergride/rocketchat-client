@@ -4,13 +4,17 @@ import { app } from '../app/store'
 import type { Presence } from '../domain/model'
 import { problem } from '../rocket/errors'
 import { presenceLabel } from './format'
-import DialogFrame from './DialogFrame.vue'
-import LoginForm from './LoginForm.vue'
 import Accounts from './Accounts.vue'
-import Directory from './Directory.vue'
-import Settings from './Settings.vue'
-import EncryptionPanel from './EncryptionPanel.vue'
+import CheckField from './CheckField.vue'
 import CreateRoom from './CreateRoom.vue'
+import DialogFrame from './DialogFrame.vue'
+import Directory from './Directory.vue'
+import EncryptionPanel from './EncryptionPanel.vue'
+import FormActions from './FormActions.vue'
+import LoginForm from './LoginForm.vue'
+import Notice from './Notice.vue'
+import Settings from './Settings.vue'
+import TextField from './TextField.vue'
 
 const ws = computed(() => app.active)
 const kind = app.ui.dialog
@@ -73,14 +77,14 @@ async function submit() {
         <p>{{ profile.identity.user.name }} · {{ profile.identity.server.name }}</p>
         <p v-if="leaving?.demo" class="help">Локальный пример будет закрыт. Изменения в демо не сохранятся.</p>
         <template v-else>
-          <label class="check"><input v-model="remove" type="checkbox"/> Удалить данные этого аккаунта с устройства</label>
+          <CheckField v-model="remove">Удалить данные этого аккаунта с устройства</CheckField>
           <div v-if="checking" class="help" role="status">Проверяем черновики и очередь отправки…</div>
-          <div v-else-if="!pending && remove" class="note warning" role="alert">Не удалось проверить хранилище. При выходе вы потеряете все черновики и неотправленные сообщения этого аккаунта.</div>
-          <div v-else-if="pending?.drafts || pending?.posts" class="note" :class="{ warning: remove }" role="status">
+          <Notice v-else-if="!pending && remove" tone="warning" role="alert">Не удалось проверить хранилище. При выходе вы потеряете все черновики и неотправленные сообщения этого аккаунта.</Notice>
+          <Notice v-else-if="pending?.drafts || pending?.posts" :tone="remove ? 'warning' : undefined" role="status">
             <div v-if="pending.drafts">{{ remove ? 'Черновики будут удалены без возможности восстановления.' : 'Черновики сохранятся до следующего входа.' }}</div>
             <div v-if="pending.posts">{{ remove ? 'Неотправленные сообщения и вложения будут удалены из очереди.' : 'Отправка продолжится после входа в этот аккаунт.' }}</div>
-          </div>
-          <label class="check"><input v-model="reset" type="checkbox"/> Сбросить настройки этого аккаунта</label>
+          </Notice>
+          <CheckField v-model="reset">Сбросить настройки этого аккаунта</CheckField>
           <p class="help">Настройки приложения и файлы, сохранённые вручную, останутся на устройстве.</p>
         </template>
       </template>
@@ -88,15 +92,12 @@ async function submit() {
         <label class="field">Доступность
           <select v-model="status"><option v-for="(label, key) of presenceLabel" :key="key" :value="key">{{ label }}</option></select>
         </label>
-        <label class="field">Текст статуса<input v-model="value" data-focus class="input" maxlength="120" placeholder="Например, на встрече"/></label>
+        <TextField v-model="value" label="Текст статуса" data-focus maxlength="120" placeholder="Например, на встрече"/>
       </template>
-      <p v-if="error" class="note error" role="alert">{{ error }}</p>
-      <div class="actions">
-        <button class="btn" type="button" @click="app.dialog('')">Отмена</button>
-        <button class="btn" :class="kind === 'logout' ? 'negative' : 'primary'" type="submit" :disabled="saving || checking">
-          {{ kind === 'logout' ? 'Выйти' : 'Сохранить' }}
-        </button>
-      </div>
+      <Notice v-if="error" tone="error">{{ error }}</Notice>
+      <FormActions submit :destructive="kind === 'logout'" :disabled="saving || checking" @cancel="app.dialog('')">
+        {{ kind === 'logout' ? 'Выйти' : 'Сохранить' }}
+      </FormActions>
     </form>
   </DialogFrame>
 </template>

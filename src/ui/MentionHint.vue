@@ -19,5 +19,6 @@ const names = computed(() => {
 </template>
 
 <style scoped>
-.mention-hint { font-size: 12px; color: var(--secondary); line-height: 1.45; padding: 5px 0; overflow-wrap: anywhere; }
+.mention-hint { font-size: var(--text-caption); color: var(--secondary); line-height: 1.45; padding: var(--space-6) 0;
+  overflow-wrap: anywhere; }
 </style>

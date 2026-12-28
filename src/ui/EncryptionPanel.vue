@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { KeyRound, LoaderCircle, LockKeyhole, ShieldCheck } from '@lucide/vue'
+import { KeyRound, LockKeyhole, ShieldCheck } from '@lucide/vue'
 import { app } from '../app/store'
 import type { Workspace } from '../app/workspace'
 import type { Encryption } from '../domain/model'
 import { ClientError, problem } from '../rocket/errors'
 import { requestEmailCode } from '../rocket/client'
+import ActionButton from './ActionButton.vue'
+import CheckField from './CheckField.vue'
+import FormActions from './FormActions.vue'
+import Notice from './Notice.vue'
+import Spinner from './Spinner.vue'
+import TextField from './TextField.vue'
 
 const { ws, keys } = defineProps<{ ws: Workspace; keys: Encryption }>()
 type Mode = 'loading' | 'locked' | 'ready' | 'setup' | 'change' | 'reset'
@@ -109,45 +115,44 @@ onMounted(lookup)
   <div class="stack">
     <p class="flex muted clip"><KeyRound class="sm"/> @{{ ws.user.username }} · {{ ws.server.name }}</p>
     <div v-if="mode === 'loading'" class="flex">
-      <LoaderCircle v-if="busy" class="spinner"/> <button v-else class="btn" @click="lookup">Проверить ещё раз</button>
+      <Spinner v-if="busy" label="Проверка ключей"/> <ActionButton v-else @click="lookup">Проверить ещё раз</ActionButton>
     </div>
     <section v-else-if="mode === 'ready'" class="stack">
       <div class="flex"><ShieldCheck/> <strong>Ключи аккаунта открыты</strong></div>
       <p class="help">После перезапуска приложения для чтения защищённых комнат понадобится пароль шифрования.</p>
-      <div v-if="ws.room?.encrypted" class="note stack">
+      <Notice v-if="ws.room?.encrypted" class="stack">
         <h3 class="clip">{{ ws.room.title }}</h3>
         <template v-if="ws.room.keyState === 'ready'">
           <p>Участники без ключа смогут прочитать переписку, включая доступную историю.</p>
-          <button class="btn" :disabled="busy || !ws.online" @click="share">Передать ключ участникам</button>
+          <ActionButton :disabled="busy || !ws.online" @click="share">Передать ключ участникам</ActionButton>
         </template>
         <template v-else>
           <p>Запросите ключ у участников. Если ключа у комнаты ещё нет, он будет создан и передан участникам.</p>
-          <button class="btn primary" :disabled="busy || !ws.online" @click="prepare">Получить ключ комнаты</button>
+          <ActionButton variant="primary" :disabled="busy || !ws.online" @click="prepare">Получить ключ комнаты</ActionButton>
         </template>
-      </div>
+      </Notice>
       <div v-if="ws.room && ws.room.type !== 'c' && !ws.room.federated && !ws.room.archived && ws.server.encryption?.enabled" class="stack">
         <p v-if="ws.room.type === 'p' && ws.room.encrypted && ws.server.encryption.forcePrivate" class="help">Сервер требует шифрования закрытых комнат.</p>
         <template v-else-if="changeRoom && changeRoom.id === ws.room.id && changeRoom.enabled !== ws.room.encrypted">
-          <p class="note warning">{{ changeRoom.enabled
+          <Notice tone="warning">{{ changeRoom.enabled
             ? 'Новые сообщения будут зашифрованы. Старая переписка останется без изменений. Участникам потребуются ключи.'
-            : 'Новые сообщения будут доступны серверу в открытом виде. Для чтения зашифрованной истории по-прежнему потребуются ключи.' }}</p>
-          <div class="flex wrap">
-            <button class="btn" :disabled="busy" @click="changeRoom = undefined">Отмена</button>
-            <button class="btn primary" :disabled="busy || !ws.online" @click="confirmChange">Подтвердить изменение</button>
-          </div>
+            : 'Новые сообщения будут доступны серверу в открытом виде. Для чтения зашифрованной истории по-прежнему потребуются ключи.' }}</Notice>
+          <FormActions :busy="busy" :disabled="!ws.online" @cancel="changeRoom = undefined" @confirm="confirmChange">
+            Подтвердить изменение
+          </FormActions>
         </template>
-        <button v-else class="btn" :disabled="busy || !ws.online" @click="changeRoom = { id: ws.room.id, enabled: !ws.room.encrypted }">
+        <ActionButton v-else :disabled="busy || !ws.online" @click="changeRoom = { id: ws.room.id, enabled: !ws.room.encrypted }">
           {{ ws.room.encrypted ? 'Выключить' : 'Включить' }} шифрование в «{{ ws.room.title }}»
-        </button>
+        </ActionButton>
       </div>
       <div class="flex wrap">
-        <button class="btn" :disabled="busy || !ws.online" @click="page('change')">Изменить пароль</button>
-        <button class="btn" :disabled="busy" @click="ws.lockKeys(); page('locked')"><LockKeyhole/> Закрыть ключи</button>
+        <ActionButton :disabled="busy || !ws.online" @click="page('change')">Изменить пароль</ActionButton>
+        <ActionButton :disabled="busy" @click="ws.lockKeys(); page('locked')"><LockKeyhole/> Закрыть ключи</ActionButton>
       </div>
     </section>
     <form v-else class="stack" @submit.prevent="act(submit)">
       <template v-if="mode === 'reset'">
-        <p class="note warning">Сервер завершит сеансы на всех устройствах. Старые сообщения и файлы могут стать недоступны. Сначала попробуйте сменить пароль шифрования на устройстве с открытыми ключами.</p>
+        <Notice tone="warning">Сервер завершит сеансы на всех устройствах. Старые сообщения и файлы могут стать недоступны. Сначала попробуйте сменить пароль шифрования на устройстве с открытыми ключами.</Notice>
         <label class="field">Подтвердите действие
           <select v-model="method" :disabled="busy" @change="code = result = error = ''">
             <option value="totp">Код из приложения</option>
@@ -155,39 +160,32 @@ onMounted(lookup)
             <option value="password">Пароль аккаунта</option>
           </select>
         </label>
-        <label class="field">{{ method === 'password' ? 'Пароль аккаунта' : 'Код подтверждения' }}
-          <input v-model="code" required type="password" class="input" :autocomplete="method === 'password' ? 'current-password' : 'one-time-code'"/>
-        </label>
+        <TextField v-model="code" :label="method === 'password' ? 'Пароль аккаунта' : 'Код подтверждения'"
+          required type="password" :autocomplete="method === 'password' ? 'current-password' : 'one-time-code'"/>
         <button v-if="method === 'email'" class="link" type="button" :disabled="busy || !ws.online" @click="emailCode">Запросить код по почте</button>
-        <label class="check"><input v-model="agreed" required type="checkbox"/> Я понимаю, что доступ к переписке может быть потерян</label>
+        <CheckField v-model="agreed" required>Я понимаю, что доступ к переписке может быть потерян</CheckField>
       </template>
       <template v-else>
         <p v-if="mode === 'locked'" class="help">Используйте пароль сквозного шифрования из Rocket.Chat. Пароль для входа в аккаунт здесь не подойдёт.</p>
-        <label v-if="mode !== 'setup'" class="field">Пароль шифрования
-          <input v-model="current" required type="password" class="input" autocomplete="off"/>
-        </label>
+        <TextField v-if="mode !== 'setup'" v-model="current" label="Пароль шифрования" required type="password" autocomplete="off"/>
         <template v-if="mode !== 'locked'">
           <p class="help">Сохраните этот пароль в надёжном месте. Он понадобится на других устройствах. Используйте минимум 12 символов, латинские буквы, цифры и знаки.</p>
-          <label class="field">Новый пароль шифрования
-            <input v-model="passphrase" type="password" class="input" required minlength="12" autocomplete="new-password"/>
-          </label>
-          <label class="field">Повторите пароль
-            <input v-model="confirm" type="password" class="input" required autocomplete="new-password"/>
-          </label>
+          <TextField v-model="passphrase" label="Новый пароль шифрования" type="password" required minlength="12" autocomplete="new-password"/>
+          <TextField v-model="confirm" label="Повторите пароль" type="password" required autocomplete="new-password"/>
         </template>
       </template>
       <div class="actions">
         <button v-if="mode === 'locked'" class="link danger" type="button" :disabled="busy" @click="page('reset')">Сбросить ключи</button>
-        <button v-if="mode === 'change' || mode === 'reset'" class="btn" type="button" :disabled="busy" @click="lookup">Назад</button>
-        <button class="btn" :class="mode === 'reset' ? 'negative' : 'primary'" type="submit"
+        <ActionButton v-if="mode === 'change' || mode === 'reset'" :disabled="busy" @click="lookup">Назад</ActionButton>
+        <ActionButton :variant="mode === 'reset' ? 'negative' : 'primary'" type="submit"
           :disabled="busy || !ws.online || mode === 'reset' && !agreed">
-          <LoaderCircle v-if="busy" class="spinner sm"/>
+          <Spinner v-if="busy" class="sm"/>
           {{ mode === 'locked' ? 'Открыть ключи' : mode === 'reset' ? 'Сбросить на сервере' : mode === 'setup' ? 'Создать ключи' : 'Сохранить пароль' }}
-        </button>
+        </ActionButton>
       </div>
     </form>
-    <p v-if="result" class="note" role="status">{{ result }}</p>
-    <p v-if="error" class="note error" role="alert">{{ error }}</p>
+    <Notice v-if="result" role="status">{{ result }}</Notice>
+    <Notice v-if="error" tone="error">{{ error }}</Notice>
   </div>
 </template>
 <style scoped>

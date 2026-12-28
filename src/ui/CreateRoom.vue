@@ -4,6 +4,10 @@ import { app, type CreationDialog } from '../app/store'
 import type { Workspace } from '../app/workspace'
 import type { RoomCreation } from '../domain/model'
 import { ClientError, problem } from '../rocket/errors'
+import CheckField from './CheckField.vue'
+import FormActions from './FormActions.vue'
+import Notice from './Notice.vue'
+import TextField from './TextField.vue'
 
 const { ws, kind } = defineProps<{ ws: Workspace; kind: CreationDialog }>()
 const source = ws.room?.id
@@ -64,22 +68,19 @@ async function submit() {
 <template>
   <form class="stack" @submit.prevent="submit">
     <p v-if="discussion || child" class="help">{{ child ? 'Команда' : 'Исходная комната' }} «{{ parent?.title }}»</p>
-    <label class="field">{{ team ? 'Название команды' : discussion ? 'Название обсуждения' : 'Название канала' }}
-      <input v-model="name" class="input" required data-focus :disabled="saving || !!created" :placeholder="discussion ? 'Тема обсуждения' : 'проект'" autocapitalize="off"/>
-    </label>
-    <label class="field">Участники<input v-model="members" class="input" :disabled="saving || !!created" placeholder="Логины через запятую" autocapitalize="off"/></label>
-    <label v-if="!discussion" class="check">
-      <input v-model="privateRoom" type="checkbox" :disabled="saving || !!created"/> {{ team ? 'Закрытая команда' : 'Закрытый канал' }}
-    </label>
-    <label v-if="privateRoom && policy?.enabled" class="check">
-      <input v-model="encrypted" type="checkbox" :disabled="mandatory || saving || !!created"/> Сквозное шифрование
-      {{ mandatory ? '(обязательно)' : '' }}
-    </label>
+    <TextField v-model="name" :label="team ? 'Название команды' : discussion ? 'Название обсуждения' : 'Название канала'"
+      required data-focus :disabled="saving || !!created" :placeholder="discussion ? 'Тема обсуждения' : 'проект'" autocapitalize="off"/>
+    <TextField v-model="members" label="Участники" :disabled="saving || !!created" placeholder="Логины через запятую" autocapitalize="off"/>
+    <CheckField v-if="!discussion" v-model="privateRoom" :disabled="saving || !!created">
+      {{ team ? 'Закрытая команда' : 'Закрытый канал' }}
+    </CheckField>
+    <CheckField v-if="privateRoom && policy?.enabled" v-model="encrypted" :disabled="mandatory || saving || !!created">
+      Сквозное шифрование {{ mandatory ? '(обязательно)' : '' }}
+    </CheckField>
     <p v-if="discussion" class="help">Название обсуждения увидят участники исходной комнаты. {{ messageId ? 'Автор сообщения получит приглашение.' : '' }}</p>
-    <p v-if="error" class="note error" role="alert">{{ error }}</p>
-    <div class="actions">
-      <button class="btn" type="button" @click="app.dialog('')">Отмена</button>
-      <button class="btn primary" type="submit" :disabled="saving || !name.trim() || !ws.online">{{ created ? 'Открыть' : 'Создать' }}</button>
-    </div>
+    <Notice v-if="error" tone="error">{{ error }}</Notice>
+    <FormActions submit :disabled="saving || !name.trim() || !ws.online" @cancel="app.dialog('')">
+      {{ created ? 'Открыть' : 'Создать' }}
+    </FormActions>
   </form>
 </template>

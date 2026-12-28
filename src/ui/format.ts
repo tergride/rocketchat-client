@@ -27,9 +27,14 @@ export function initials(name: string) {
   const words = name.trim().split(/\s+/)
   return ((words[0]?.[0] ?? '?') + (words.length > 1 ? words.at(-1)?.[0] ?? '' : '')).toLocaleUpperCase()
 }
+
+const avatarColors = [
+  'var(--avatar-1)', 'var(--avatar-2)', 'var(--avatar-3)', 'var(--avatar-4)',
+  'var(--avatar-5)', 'var(--avatar-6)', 'var(--avatar-7)',
+]
+
 export function colorFor(name: string) {
-  const options = ['#4861bd', '#247b67', '#a35443', '#7b519f', '#166e91', '#9d4f78', '#806128']
   let index = 0
-  for (const letter of name) index = (index * 31 + letter.charCodeAt(0)) % options.length
-  return options[index]
+  for (const letter of name) index = (index * 31 + letter.charCodeAt(0)) % avatarColors.length
+  return avatarColors[index]!
 }

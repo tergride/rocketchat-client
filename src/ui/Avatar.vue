@@ -7,9 +7,9 @@ import type { Workspace } from '../app/workspace'
 import { colorFor, initials, presenceLabel } from './format'
 import Portrait from '../demo/Portrait.vue'
 
-const props = withDefaults(defineProps<{
-  ws?: Workspace; username?: string; name: string; size?: number; presence?: boolean; square?: boolean
-}>(), { size: 38 })
+const props = defineProps<{
+  ws?: Workspace; username?: string; name: string; size?: 'small' | 'list' | 'large'; presence?: boolean; square?: boolean
+}>()
 const source = ref('')
 const status = computed(() => props.username && props.ws?.state.profiles.get(props.username)?.status)
 watch(() => [props.username, props.ws?.online] as const, async ([username, online], _, cleanup) => {
@@ -35,7 +35,7 @@ watch(() => [props.username, props.ws?.online] as const, async ([username, onlin
 </script>
 
 <template>
-  <span class="avatar" :class="{ square }" :style="{ '--size': size + 'px', '--bg': colorFor(name) }">
+  <span class="avatar" :class="[size, { square }]" :style="{ '--bg': colorFor(name) }">
     <span class="photo">
       <Portrait v-if="ws?.demo && username" :username="username" />
       <img v-else-if="source" :src="source" alt="" @error="source = ''" />
@@ -46,14 +46,20 @@ watch(() => [props.username, props.ws?.online] as const, async ([username, onlin
 </template>
 
 <style scoped>
-.avatar { display: inline-flex; position: relative; flex-shrink: 0; width: var(--size); height: var(--size); user-select: none; }
-.photo { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; overflow: hidden;
-  color: white; font-size: calc(var(--size) * .38); font-weight: 640; line-height: 1; background: var(--bg); letter-spacing: -.03em; }
+.avatar { display: inline-flex; position: relative; flex-shrink: 0; width: var(--avatar-size);
+  height: var(--avatar-size); user-select: none; }
+.avatar.small { --avatar-size: var(--avatar-small); }
+.avatar.list { --avatar-size: var(--avatar-list); }
+.avatar.large { --avatar-size: var(--avatar-large); }
+.photo { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;
+  border-radius: var(--radius-circle); overflow: hidden;
+  color: var(--on-solid); font-size: calc(var(--avatar-size) * .38); font-weight: var(--weight-bold); line-height: 1;
+  background: var(--bg); letter-spacing: -.03em; }
 .photo img,.photo svg { width: 100%; height: 100%; object-fit: cover; }
-.square .photo { border-radius: 30%; }
-.presence { position: absolute; bottom: -1px; right: -1px; width: 32%; height: 32%; border-radius: 50%;
-  border: 2px solid var(--badge-bg, var(--canvas)); background: #99a2b3; }
+.square .photo { border-radius: var(--radius-surface); }
+.presence { position: absolute; bottom: -1px; right: -1px; width: 32%; height: 32%; border-radius: var(--radius-circle);
+  border: 2px solid var(--badge-bg, var(--canvas)); background: var(--presence-offline); }
 .presence.online { background: var(--online); }
-.presence.busy { background: #ef5c67; }
-.presence.away { background: #e6a539; }
+.presence.busy { background: var(--presence-busy); }
+.presence.away { background: var(--presence-away); }
 </style>

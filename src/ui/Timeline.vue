@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ArrowDown, ArrowUp, CloudOff, Hash, LoaderCircle, LockKeyhole, RefreshCw, UploadCloud } from '@lucide/vue'
+import { ArrowDown, ArrowUp, CloudOff, Hash, LockKeyhole, RefreshCw, UploadCloud } from '@lucide/vue'
 import type { Message } from '../domain/model'
 import { inTimeline } from '../domain/history'
 import { threadCount } from '../domain/threads'
 import type { Workspace } from '../app/workspace'
 import { app } from '../app/store'
 import { dayLabel, sameDay } from './format'
+import ActionButton from './ActionButton.vue'
 import Composer from './Composer.vue'
+import IconButton from './IconButton.vue'
 import MessageRow from './MessageRow.vue'
 import QueueItem from './QueueItem.vue'
+import Spinner from './Spinner.vue'
+import TextDivider from './TextDivider.vue'
 
 const props = defineProps<{ ws: Workspace; thread?: string }>()
 const scroller = ref<HTMLElement>()
@@ -159,13 +163,41 @@ function include(pos: number) {
   firstId.value = messages.value[first]?.id ?? ''
 }
 
+function scrollOffset(el: HTMLElement, anchor: { mid: string; top: number }) {
+  const row = rows.get(anchor.mid)?.$el as HTMLElement | undefined
+  if (row) return el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.top
+}
+
+async function extendRange(direction: 'older' | 'newer') {
+  const view = range.value
+  if (!view) return false
+  const query = direction === 'older' && view.previous ? { previous: view.previous }
+    : direction === 'newer' && view.next ? { next: view.next } : undefined
+  if (!query) return false
+  const extended = await ws.run(() => ws.feeds.context(rid, query, view, thread))
+  if (!extended || !scroller.value || range.value !== view) return false
+  range.value = extended
+  return true
+}
+
 async function recoverPosition(mid: string) {
   recovered = mid
   seeking.value = true
   try {
     const view = await ws.run(() => ws.feeds.context(rid, { aroundId: mid }, undefined, thread))
-    if (!scroller.value || ws.state.jumpTo || ws.feeds.position(rid, thread)?.mid !== mid) return
-    if (view) range.value = view
+    const saved = ws.feeds.position(rid, thread)
+    if (!view || !scroller.value || ws.state.jumpTo || saved?.mid !== mid) return
+    range.value = view
+    // A centered page can end less than one viewport below the first visible reply.
+    // Load enough rows before the browser clamps scrollTop and replaces the saved offset.
+    for (let page = 0; page < 3 && range.value?.next; page++) {
+      await nextTick()
+      const el = scroller.value
+      if (!el || ws.state.jumpTo || rendered.value.length >= capacity) return
+      const top = scrollOffset(el, saved)
+      if (top === undefined || Math.round(top) <= el.scrollHeight - el.clientHeight) return
+      if (!await extendRange('newer')) return
+    }
   } finally { seeking.value = false }
 }
 
@@ -174,11 +206,11 @@ function restore() {
   const saved = ws.feeds.position(rid, thread)
   if (!el || scrolling || seeking.value || thread && ws.state.threadLoading) return
   if (saved) {
-    const target = rows.get(saved.mid)?.$el as HTMLElement | undefined
-    if (target) {
+    const top = scrollOffset(el, saved)
+    if (top !== undefined) {
       userMoved = true
       bottom.value = false
-      el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.top
+      el.scrollTop = top
       return
     }
     const pos = messages.value.findIndex(m => m.id === saved.mid)
@@ -209,13 +241,8 @@ async function shift(direction: 'older' | 'newer') {
   try {
     const view = range.value
     if (view && (direction === 'older' ? !localMore.value : !localNewer.value)) {
-      const query = direction === 'older' && view.previous ? { previous: view.previous }
-        : direction === 'newer' && view.next ? { next: view.next } : undefined
-      if (!query) return
       seeking.value = true
-      const extended = await ws.run(() => ws.feeds.context(rid, query, view, thread))
-      if (!extended || !scroller.value || range.value !== view) return
-      range.value = extended
+      if (!await extendRange(direction)) return
     } else if (direction === 'older' && !localMore.value) {
       if (thread) await ws.moreThread()
       else await ws.run(() => ws.feeds.older(room.value!))
@@ -224,8 +251,8 @@ async function shift(direction: 'older' | 'newer') {
     const next = Math.max(0, index + (direction === 'older' ? -60 : 60))
     firstId.value = next + capacity >= messages.value.length ? '' : messages.value[next]?.id ?? ''
     await nextTick()
-    const target = anchor && rows.get(anchor.mid)?.$el as HTMLElement | undefined
-    if (anchor && target) el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.top
+    const top = anchor && scrollOffset(el, anchor)
+    if (top !== undefined) el.scrollTop = top
     userMoved = true
   } finally { scrolling = false; seeking.value = false }
   remember()
@@ -360,7 +387,7 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
     </div>
     <div v-else-if="ws.feeds.stale.has(rid)" class="banner">История не сверена <button class="link" @click="ws.feeds.refresh(rid)"><RefreshCw class="sm"/> Обновить</button></div>
     <div v-if="offerUnread" class="unread-actions">
-      <button class="link" :disabled="loading" @click="goToUnread"><LoaderCircle v-if="seeking" class="spinner sm"/><ArrowUp v-else class="sm"/> К первому непрочитанному</button>
+      <button class="link" :disabled="loading" @click="goToUnread"><Spinner v-if="seeking" class="sm"/><ArrowUp v-else class="sm"/> К первому непрочитанному</button>
       <button class="link" :disabled="loading" @click="toBottom(true)">К последним</button>
     </div>
     <div class="timeline-wrap grow">
@@ -369,11 +396,11 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
         <div ref="body" class="messages">
           <template v-if="thread && ws.root">
             <MessageRow :ws="ws" :message="ws.root" root @quote="quote"/>
-            <div class="separator thread-split">{{ rendered.length ? 'Ответы · ' + dayLabel(rendered[0]!.time) : 'Ответы' }}</div>
+            <TextDivider class="separator thread-split">{{ rendered.length ? 'Ответы · ' + dayLabel(rendered[0]!.time) : 'Ответы' }}</TextDivider>
           </template>
           <div v-if="loading && !rendered.length || more && !locked" class="history-control">
-            <button v-if="more" class="link" :disabled="loading" @click="shift('older')"><LoaderCircle v-if="loading" class="spinner sm"/> Загрузить предыдущие</button>
-            <LoaderCircle v-else class="spinner" />
+            <button v-if="more" class="link" :disabled="loading" @click="shift('older')"><Spinner v-if="loading" class="sm"/> Загрузить предыдущие</button>
+            <Spinner v-else label="Загрузка сообщений"/>
           </div>
           <div v-if="!rendered.length && !loading && (!pending.length || locked)" class="empty">
             <div v-if="!thread" class="pictogram"><LockKeyhole v-if="room?.encrypted"/><Hash v-else/></div>
@@ -381,9 +408,9 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
               <h3>Зашифрованная комната</h3>
               <p v-if="room?.keyState === 'waiting'">Нужен ключ этой комнаты.</p>
               <p v-else>Чтобы прочитать сообщения, откройте ключи аккаунта.</p>
-              <button v-if="ws.client.encryption" class="btn primary" :disabled="!ws.online" @click="app.dialog('encryption')">
+              <ActionButton v-if="ws.client.encryption" variant="primary" :disabled="!ws.online" @click="app.dialog('encryption')">
                 {{ room?.keyState === 'waiting' ? 'Ключ комнаты' : 'Открыть ключи' }}
-              </button>
+              </ActionButton>
             </template>
             <template v-else-if="!ws.online"><h3>Нет сохранённых сообщений</h3><p>История загрузится при подключении к серверу.</p></template>
             <template v-else-if="ws.feeds.stale.has(rid)"><h3>Не удалось загрузить историю</h3></template>
@@ -394,8 +421,8 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
             </template>
           </div>
           <template v-for="(message, index) in rendered" :key="message.id">
-            <div v-if="dateChanged(message, index) && (!thread || index > 0)" class="separator">{{ dayLabel(message.time) }}</div>
-            <div v-if="firstUnread === message.id" class="separator unread">Новые сообщения</div>
+            <TextDivider v-if="dateChanged(message, index) && (!thread || index > 0)" class="separator">{{ dayLabel(message.time) }}</TextDivider>
+            <TextDivider v-if="firstUnread === message.id" class="separator unread">Новые сообщения</TextDivider>
             <MessageRow :ref="component => bindRow(message, component)" :ws="ws" :message="message" :thread="!!thread"
               :grouped="grouped(message, rendered[index - 1])" :class="{ focused: message.id === focused }" @quote="quote"/>
           </template>
@@ -405,7 +432,7 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
           <QueueItem v-for="post of newer ? [] : pending" :key="post.id" :ws="ws" :post="post"/>
         </div>
       </div>
-      <button v-if="!bottom" class="down icon" aria-label="К последним сообщениям" :disabled="seeking" @click="toBottom(true)"><ArrowDown/></button>
+      <IconButton v-if="!bottom" class="down" label="К последним сообщениям" :disabled="seeking" @click="toBottom(true)"><ArrowDown/></IconButton>
     </div>
     <Composer ref="composer" :ws="ws" :thread="thread" @sent="nextTick(() => toBottom(true))" @edit-last="editLast" />
   </div>
@@ -416,25 +443,26 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
 .conversation { height: 100%; flex: 1; position: relative; }
 .timeline-wrap { position: relative; }
 .timeline { flex: 1; overflow-anchor: none; }
-.messages { min-height: 100%; flex-shrink: 0; padding: 9px 0 6px; }
-.history-control { display: flex; justify-content: center; padding: 5px 0; color: var(--secondary); font-size: 12px; }
-.separator { display: flex; align-items: center; gap: 14px; padding: 12px var(--gutter) 3px; min-height: 29px; font-size: 12px; color: var(--secondary); font-weight: 525; }
-.separator::before,.separator::after { content: ''; height: 1px; min-width: 0; flex: 1; background: var(--line); }
+.messages { min-height: 100%; flex-shrink: 0; padding: var(--space-8) 0 var(--space-6); }
+.history-control { display: flex; justify-content: center; padding: var(--space-6) 0; color: var(--secondary);
+  font-size: var(--text-caption); }
+.separator { padding: var(--space-12) var(--gutter) var(--space-4); min-height: 29px;
+  color: var(--secondary); font-weight: var(--weight-medium); }
 .separator.unread { color: var(--accent-text); }
-.unread-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 5px 10px;
-  padding: 8px var(--gutter); background: var(--accent-bg); font-size: 12px; }
+.unread-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+  gap: var(--space-4) var(--space-10);
+  padding: var(--space-8) var(--gutter); background: var(--accent-bg); font-size: var(--text-caption); }
 .unread-actions button { min-height: 24px; }
 .unread::before,.unread::after { background: var(--accent-line); }
-.banner { font-size: 12px; display: flex; padding: 8px 13px; align-items: center; justify-content: center; gap: 8px; background: var(--warn-bg); color: var(--warn); flex-wrap: wrap; }
-.down { z-index: 3; position: absolute; right: var(--gutter); bottom: 8px; background: var(--canvas); border: 1px solid var(--line); box-shadow: var(--shadow);
-  color: var(--accent-text); width: 39px; height: 39px; border-radius: 50%; }
-.drop { position: absolute; z-index: 6; inset: 10px; background: color-mix(in srgb,var(--accent-bg) 92%, transparent); display: flex; align-items: center;
-  justify-content: center; gap: 10px; color: var(--accent-text); border: 2px dashed var(--accent-line); border-radius: 12px; }
+.banner { font-size: var(--text-caption); display: flex; padding: var(--space-8) var(--space-12); align-items: center;
+  justify-content: center; gap: var(--space-8); background: var(--warn-bg); color: var(--warn); flex-wrap: wrap; }
+.down { z-index: 3; position: absolute; right: var(--gutter); bottom: 8px; background: var(--canvas);
+  border: var(--border-line); box-shadow: var(--shadow);
+  color: var(--accent-text); width: 39px; height: 39px; border-radius: var(--radius-surface); }
+.drop { position: absolute; z-index: 6; inset: var(--space-10);
+  background: color-mix(in srgb,var(--accent-bg) 92%, transparent); display: flex; align-items: center;
+  justify-content: center; gap: var(--space-10); color: var(--accent-text); border: 2px dashed var(--accent-line);
+  border-radius: var(--radius-surface); }
 .drop svg { pointer-events: none; }
-.thread { --gutter: 17px; }
-.thread :deep(.message) { font-size: 14px; gap: 10px; }
-.thread :deep(.message .author),.thread :deep(.message .author .avatar) { width: 32px; height: 32px; flex-basis: 32px; }
-.thread :deep(.editor) { flex-wrap: wrap; }
-.thread :deep(.editor textarea) { width: 100%; flex-basis: 100%; order: -1; }
-.thread :deep(.editor button:last-child) { margin-left: auto; }
+.thread { --gutter: var(--space-16); }
 </style>

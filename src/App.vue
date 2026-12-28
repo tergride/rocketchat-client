@@ -1,22 +1,26 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, watchEffect, computed, ref } from 'vue'
-import { LoaderCircle, LockKeyhole, Plus, X } from '@lucide/vue'
+import { onMounted, onBeforeUnmount, watchEffect, computed } from 'vue'
+import { LockKeyhole, Plus, X } from '@lucide/vue'
 import { app } from './app/store'
+import { useMediaQuery } from './ui/media'
+import { useAndroidBack } from './ui/androidBack'
 import AccountRail from './ui/AccountRail.vue'
-import Welcome from './ui/Welcome.vue'
-import Sidebar from './ui/Sidebar.vue'
+import ActionButton from './ui/ActionButton.vue'
+import Avatar from './ui/Avatar.vue'
 import ChatArea from './ui/ChatArea.vue'
 import Dialogs from './ui/Dialogs.vue'
-import Avatar from './ui/Avatar.vue'
-import { useAndroidBack } from './ui/androidBack'
+import IconButton from './ui/IconButton.vue'
+import Sidebar from './ui/Sidebar.vue'
+import Spinner from './ui/Spinner.vue'
+import Welcome from './ui/Welcome.vue'
 
 const ws = computed(() => app.active)
 useAndroidBack(() => app.ui.compact && app.ui.mobileRoom, 1, () => { app.ui.mobileRoom = false })
 useAndroidBack(() => !!ws.value?.state.panel && (!app.ui.compact || app.ui.mobileRoom), 2, () => ws.value?.backPanel())
 const locked = computed(() => app.selected?.status === 'locked' ? app.selected.identity : undefined)
-const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
-const dark = ref(systemTheme.matches)
-const update = () => { dark.value = systemTheme.matches }
+const dark = useMediaQuery('(prefers-color-scheme: dark)')
+const compact = useMediaQuery('(max-width: 760px)')
+watchEffect(() => { app.ui.compact = compact.value })
 watchEffect(() => {
   const preferred = app.preferences.theme
   document.documentElement.dataset.theme = preferred === 'system' ? dark.value ? 'dark' : 'light' : preferred
@@ -48,19 +52,18 @@ function keys(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  systemTheme.addEventListener('change', update)
   document.addEventListener('keydown', keys)
   void app.init().catch(() => { app.ui.initializing = false; app.notice('Не удалось восстановить аккаунты на устройстве.') })
 })
 onBeforeUnmount(() => {
-  systemTheme.removeEventListener('change', update)
   document.removeEventListener('keydown', keys)
 })
 </script>
 
 <template>
-  <div v-if="app.ui.initializing" class="empty start"><LoaderCircle class="spinner lg"/> Открываем приложение…</div>
-  <div v-else-if="app.ui.signingOut" class="empty start"><LoaderCircle class="spinner lg"/> Завершаем сеанс…</div>
+  <div v-if="app.ui.initializing || app.ui.signingOut" class="empty start" role="status">
+    <Spinner class="lg"/> {{ app.ui.initializing ? 'Открываем приложение…' : 'Завершаем сеанс…' }}
+  </div>
   <Welcome v-else-if="!app.accounts.length"/>
   <div v-else class="application">
     <AccountRail v-if="app.accounts.length > 1 && !app.ui.compact"/>
@@ -69,27 +72,33 @@ onBeforeUnmount(() => {
       <ChatArea v-if="!app.ui.compact || app.ui.mobileRoom" :key="'chat-' + ws.key" :ws="ws"/>
     </template>
     <div v-else-if="locked" class="empty">
-      <Avatar :name="locked.user.name" :size="57"/>
+      <Avatar :name="locked.user.name" size="large"/>
       <h2>Войдите снова</h2>
       <p>{{ locked.server.name }} · @{{ locked.user.username }}</p>
       <p>Сессия недоступна. История и черновики откроются после входа в этот аккаунт.</p>
-      <button class="btn primary" @click="app.dialog('login', locked.key)"><LockKeyhole/> Войти снова</button>
-      <button v-if="app.accounts.length > 1" class="btn" @click="app.dialog('accounts')">Сменить аккаунт</button>
+      <ActionButton variant="primary" @click="app.dialog('login', locked.key)"><LockKeyhole/> Войти снова</ActionButton>
+      <ActionButton v-if="app.accounts.length > 1" @click="app.dialog('accounts')">Сменить аккаунт</ActionButton>
       <button class="link" @click="app.dialog('login')"><Plus class="sm"/> Добавить аккаунт</button>
       <button class="link danger" @click="app.dialog('logout', locked.key)">Выйти</button>
     </div>
     <Dialogs v-if="app.ui.dialog" :key="app.ui.dialog + app.ui.target"/>
   </div>
   <div v-if="app.ui.toast && !app.ui.dialog" class="toast" role="status">
-    <span>{{ app.ui.toast }}</span><button aria-label="Скрыть уведомление" @click="app.ui.toast = ''"><X class="sm"/></button>
+    <span>{{ app.ui.toast }}</span>
+    <IconButton label="Скрыть уведомление" @click="app.ui.toast = ''"><X class="sm"/></IconButton>
   </div>
 </template>
 
 <style>
 .application,.start { width: 100%; height: 100%; }
 .application { display: flex; padding-inline: env(safe-area-inset-left, 0) env(safe-area-inset-right, 0); }
-.toast { z-index: 36; position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(27px + var(--safe-bottom)); pointer-events: none; color: white; background: #222b40;
-  box-shadow: var(--shadow); display: flex; align-items: center; gap: 18px; font-size: 13px; border-radius: 12px; padding: 12px 16px; max-width: min(94vw, 460px); width: max-content; }
-.application + .toast { bottom: auto; top: calc(12px + var(--safe-top)); }
-.toast button { opacity: .8; pointer-events: auto; }
+.toast { z-index: 36; position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--space-24) + var(--safe-bottom)); pointer-events: none; color: var(--on-solid);
+  background: var(--toast);
+  box-shadow: var(--shadow); display: flex; align-items: center; gap: var(--space-16); font-size: var(--text-small);
+  border-radius: var(--radius-surface); padding: var(--space-12) var(--space-16); max-width: min(94vw, 460px);
+  width: max-content; }
+.application + .toast { bottom: auto; top: calc(var(--space-12) + var(--safe-top)); }
+.toast .icon { width: 24px; height: 24px; color: inherit; pointer-events: auto; }
+.toast .icon:hover { background: var(--overlay-control); }
 </style>

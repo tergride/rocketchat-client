@@ -1,10 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
-const narrow = matchMedia('(max-width: 820px)')
-const mobile = ref(narrow.matches)
-const resize = () => { mobile.value = narrow.matches }
-narrow.addEventListener('change', resize)
-onBeforeUnmount(() => narrow.removeEventListener('change', resize))
+import { useMediaQuery } from './media'
+
+const mobile = useMediaQuery('(max-width: 820px)')
 </script>
 <template>
   <svg class="orbit-art" :viewBox="mobile ? '0 134 640 346' : '0 0 640 820'" preserveAspectRatio="xMidYMid slice" aria-hidden="true">

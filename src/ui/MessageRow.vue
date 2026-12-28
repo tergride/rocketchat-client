@@ -1,19 +1,27 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
-import { Bell, BellOff, Check, Copy, Ellipsis, Link2, LockKeyhole, MessageSquare, MessagesSquare, Pencil, Pin, PinOff, Quote, SmilePlus, Star, Trash2 } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import {
+  Copy, Ellipsis, Link2, LockKeyhole, MessageSquare, MessagesSquare, Pencil,
+  Pin, PinOff, Quote, Star, Trash2,
+} from '@lucide/vue'
 import { app } from '../app/store'
 import type { Workspace } from '../app/workspace'
-import { asEmoji, commonReactions } from '../domain/markup'
+import { asEmoji } from '../domain/markup'
 import { messageUrl } from '../rocket/urls'
 import type { Message } from '../domain/model'
 import { replies, timeLabel } from './format'
-import Avatar from './Avatar.vue'
-import RichText from './RichText.vue'
 import AttachmentView from './AttachmentView.vue'
+import Avatar from './Avatar.vue'
 import DialogFrame from './DialogFrame.vue'
+import EmojiMenu from './EmojiMenu.vue'
+import FormActions from './FormActions.vue'
+import IconButton from './IconButton.vue'
 import Menu from './Menu.vue'
-import MentionHint from './MentionHint.vue'
+import MessageEditor from './MessageEditor.vue'
+import Notice from './Notice.vue'
+import RichText from './RichText.vue'
 import ThreadBadge from './ThreadBadge.vue'
+import ThreadFollowButton from './ThreadFollowButton.vue'
 
 const props = defineProps<{ ws: Workspace; message: Message; grouped?: boolean; thread?: boolean; root?: boolean }>()
 const emit = defineEmits<{ quote: [message: Message] }>()
@@ -25,14 +33,11 @@ const editing = ref(false)
 const confirming = ref(false)
 const busy = ref(false)
 const text = ref('')
-const input = ref<HTMLTextAreaElement>()
 
-async function edit() {
+function edit() {
   if (props.ws.server.readOnly) return
   text.value = props.message.text
   editing.value = true
-  await nextTick()
-  input.value?.focus()
 }
 
 async function commit(remove = false) {
@@ -55,12 +60,12 @@ async function copy(link = false) {
   } catch { app.notice('Нет доступа к буферу обмена.') }
 }
 function react(code: string) { void props.ws.run(() => props.ws.react(props.message, code)) }
-function flag(kind: 'pin' | 'star' | 'follow') { void props.ws.run(() => props.ws.flag(props.message, kind)) }
+function flag(kind: 'pin' | 'star') { void props.ws.run(() => props.ws.flag(props.message, kind)) }
 defineExpose({ edit })
 </script>
 
 <template>
-  <article class="message" :class="{ grouped, editing, system: message.system, dense: app.preferences.dense }" :data-mid="message.id">
+  <article class="message" :class="{ grouped, editing, system: message.system, dense: app.preferences.dense, nested: thread || root }" :data-mid="message.id">
     <template v-if="message.system">
       <span class="system-text"><b>{{ message.author.name }}</b> {{ message.system }}
         <button v-if="message.discussionId" class="link" @click="ws.run(() => ws.openRelated(message.discussionId!))">
@@ -71,7 +76,7 @@ defineExpose({ edit })
     <template v-else>
       <div class="author">
         <time v-if="grouped" class="mini-time">{{ timeLabel(message.time) }}</time>
-        <Avatar v-else :ws="ws" :name="message.author.name" :username="message.author.username" :size="app.preferences.dense ? 30 : 38"/>
+        <Avatar v-else :ws="ws" :name="message.author.name" :username="message.author.username"/>
       </div>
       <div class="grow">
         <div v-if="!grouped" class="byline">
@@ -82,42 +87,29 @@ defineExpose({ edit })
         </div>
         <button v-if="message.thread && !thread" class="thread-label" @click="ws.openThread(message)"><MessagesSquare class="sm"/> Ответ в треде</button>
         <div v-if="locked" class="flex muted"><LockKeyhole class="sm" /> Нет ключа для этого сообщения</div>
-        <div v-else-if="editing" class="inline-editor">
-          <MentionHint v-if="message.encrypted" :text="text" :policy="ws.server.encryption" />
-          <textarea ref="input" v-model="text" rows="3" class="input" aria-label="Изменить сообщение" @keydown.esc.stop="editing = false"
-            @keydown.ctrl.enter.prevent="commit()" />
-          <div class="actions">
-            <button class="btn small" @click="editing = false">Отмена</button>
-            <button class="btn small primary" :disabled="busy || !text.trim()" @click="commit()"><Check class="sm"/> Сохранить</button>
-          </div>
-        </div>
+        <MessageEditor v-else-if="editing" v-model="text" label="Изменить сообщение" :busy="busy"
+          :policy="message.encrypted ? ws.server.encryption : undefined" @cancel="editing = false" @save="commit()"/>
         <RichText v-else-if="message.text" :ws="ws" :text="message.text" />
         <span v-if="message.removedFiles" class="muted">Вложение удалено</span>
         <span v-if="message.edited && !editing" class="edited">изменено</span>
         <AttachmentView v-for="file in message.attachments" :key="file.url + app.ui.cacheVersion" :ws="ws" :file="file" :rid="message.rid"/>
         <div v-if="message.reactions.length" class="reactions">
-          <button v-for="r of message.reactions" :key="r.code" :class="{ chosen: r.usernames.includes(ws.user.username) }"
+          <button v-for="r of message.reactions" :key="r.code"
             :disabled="!ws.online" :title="r.usernames.join(', ')" :aria-pressed="r.usernames.includes(ws.user.username)"
             :aria-label="asEmoji(r.code) + ' · ' + r.usernames.length" @click="react(r.code)">{{ asEmoji(r.code) }} <span>{{ r.usernames.length }}</span></button>
-          <Menu label="Добавить реакцию" align="left" trigger-class="react-add">
-            <template #trigger><SmilePlus class="sm"/></template>
-            <div class="reaction-picks"><button v-for="code of commonReactions" :key="code" :aria-label="code" :disabled="!ws.online" @click="react(code)">{{ asEmoji(code) }}</button></div>
-          </Menu>
+          <EmojiMenu mode="add" :disabled="!ws.online" @pick="react"/>
         </div>
         <button v-if="threads && message.replies" class="thread-label replies" @click="ws.openThread(message)">
           <MessageSquare class="sm"/> {{ replies(message.replies) }}
-          <span v-if="message.replyTime">Последний в {{ timeLabel(message.replyTime) }}</span>
+          <span v-if="message.replyTime" class="reply-time">Последний в {{ timeLabel(message.replyTime) }}</span>
           <ThreadBadge :ws="ws" :root="message"/>
         </button>
       </div>
       <div v-if="!editing && !locked" class="tools">
-        <Menu label="Реакция" trigger-class="icon quick">
-          <template #trigger><SmilePlus/></template>
-          <div class="reaction-picks"><button v-for="code of commonReactions" :key="code" :aria-label="code" :disabled="!ws.online" @click="react(code)">{{ asEmoji(code) }}</button></div>
-        </Menu>
-        <button v-if="threads" class="icon quick" title="Ответить в треде" aria-label="Ответить в треде" @click="ws.openThread(message)"><MessagesSquare/></button>
-        <button class="icon quick" :title="message.starred ? 'Убрать из сохранённых' : 'Сохранить сообщение'" aria-label="Сохранить сообщение"
-          :disabled="!ws.online" @click="flag('star')"><Star :fill="message.starred ? 'currentColor' : 'none'"/></button>
+        <EmojiMenu mode="quick" :disabled="!ws.online" @pick="react"/>
+        <IconButton v-if="threads" class="quick" label="Ответить в треде" @click="ws.openThread(message)"><MessagesSquare/></IconButton>
+        <IconButton class="quick" :title="message.starred ? 'Убрать из сохранённых' : 'Сохранить сообщение'" label="Сохранить сообщение"
+          :disabled="!ws.online" @click="flag('star')"><Star :fill="message.starred ? 'currentColor' : 'none'"/></IconButton>
         <Menu label="Действия с сообщением">
           <template #trigger><Ellipsis /></template>
           <button v-if="threads" @click="ws.openThread(message)"><MessagesSquare/> Ответить в треде</button>
@@ -128,7 +120,7 @@ defineExpose({ edit })
           <button v-if="!ws.demo" @click="copy(true)"><Link2/> Копировать ссылку</button>
           <button :disabled="!ws.online" @click="flag('star')"><Star/> {{ message.starred ? 'Убрать из сохранённых' : 'Сохранить сообщение' }}</button>
           <button :disabled="!ws.online" @click="flag('pin')"><PinOff v-if="message.pinned"/><Pin v-else/> {{ message.pinned ? 'Открепить' : 'Закрепить' }}</button>
-          <button v-if="ws.server.threads && !message.thread" :disabled="!ws.canChangeFollow(message)" @click="flag('follow')"><BellOff v-if="message.following"/><Bell v-else/>{{ message.following ? 'Не следить за тредом' : 'Следить за тредом' }}</button>
+          <ThreadFollowButton v-if="ws.server.threads && !message.thread" :ws="ws" :root="message"/>
           <hr v-if="editable"/>
           <button v-if="editable && !ws.server.readOnly && message.text && !(message.encrypted && message.attachments.length)" :disabled="!ws.online" @click="edit"><Pencil/> Изменить</button>
           <button v-if="editable" class="danger" :disabled="!ws.online" @click="confirming = true"><Trash2/> Удалить</button>
@@ -137,11 +129,8 @@ defineExpose({ edit })
       <DialogFrame v-if="confirming" title="Удалить сообщение?" @close="confirming = false">
         <div class="stack">
           <p>Сообщение исчезнет из переписки для всех участников.</p>
-          <p class="note clip">{{ message.text || message.attachments[0]?.name }}</p>
-          <div class="actions">
-            <button class="btn" @click="confirming = false">Отмена</button>
-            <button class="btn negative" :disabled="busy" @click="commit(true)">Удалить</button>
-          </div>
+          <Notice class="clip">{{ message.text || message.attachments[0]?.name }}</Notice>
+          <FormActions destructive :disabled="busy" @cancel="confirming = false" @confirm="commit(true)">Удалить</FormActions>
         </div>
       </DialogFrame>
     </template>
@@ -149,47 +138,55 @@ defineExpose({ edit })
 </template>
 
 <style>
-.message { display: flex; position: relative; gap: 12px; margin-top: 6px; padding: 6px var(--gutter); font-size: 14.5px; }
+.message { display: flex; position: relative; gap: var(--space-12); margin-top: var(--space-6);
+  padding: var(--space-6) var(--gutter); font-size: var(--text-message); }
 .message.grouped { margin-top: 0; padding-block: 1px; }
-.message.dense { margin-top: 2px; padding-block: 3px; font-size: 14px; }
-.message .author { flex: 0 0 38px; width: 38px; padding-top: 2px; }
-.message.dense .author { flex-basis: 30px; width: 30px; }
-.message .byline { display: flex; gap: 9px; align-items: baseline; margin-bottom: 2px; }
-.message .byline strong { font-size: 14px; font-weight: 650; color: var(--ink); letter-spacing: -.012em; }
-.message time,.message .edited { color: var(--muted); font-weight: 430; font-size: 11px; line-height: 1.4; }
+.message.dense { --avatar-size: var(--avatar-dense); margin-top: var(--space-2); padding-block: var(--space-4);
+  font-size: var(--text-body); }
+.message.nested { --avatar-size: var(--avatar-thread); font-size: var(--text-body); gap: var(--space-10); }
+.message .author { flex: 0 0 var(--avatar-size); width: var(--avatar-size); padding-top: var(--space-2); }
+.message .byline { display: flex; gap: var(--space-8); align-items: baseline; margin-bottom: var(--space-2); }
+.message .byline strong { font-size: var(--text-body); font-weight: var(--weight-bold); color: var(--ink);
+  letter-spacing: -.012em; }
+.message time,.message .edited { color: var(--muted); font-weight: var(--weight-body); font-size: var(--text-time);
+  line-height: 1.4; }
 .message .byline svg { color: var(--secondary); align-self: center; width: 12px; height: 12px; }
-.message .byline .gold { color: #c68617; }
-.message .mini-time { opacity: 0; display: block; font-size: 10px; text-align: center; }
+.message .byline .gold { color: var(--favorite); }
+.message .mini-time { opacity: 0; display: block; font-size: var(--text-micro); text-align: center; }
 .message:hover .mini-time { opacity: 1; }
-.message.system { color: var(--secondary); align-items: center; padding-left: calc(var(--gutter) + 50px); font-size: 13px; }
-.message .tools { position: absolute; top: -13px; right: var(--gutter); z-index: 1; align-items: center; display: flex; background: var(--canvas);
-  border-radius: 9px; border: 1px solid var(--line); box-shadow: 0 2px 6px #1117340e; opacity: 0; pointer-events: none; padding: 2px; }
-.message .tools .icon { width: 31px; height: 28px; border-radius: 6px; }
-.message .tools svg { width: 16px; height: 16px; }
+.message.system { color: var(--secondary); align-items: center;
+  padding-left: calc(var(--gutter) + var(--avatar-size) + var(--space-12)); font-size: var(--text-small); }
+.message > .tools { position: absolute; top: -13px; right: var(--gutter); z-index: 1; align-items: center;
+  display: flex; background: var(--canvas);
+  border-radius: var(--radius-control); border: var(--border-line); box-shadow: var(--shadow-floating); opacity: 0;
+  pointer-events: none; padding: var(--space-2); }
+.message > .tools .icon { width: 31px; height: 28px; border-radius: var(--radius-small); }
+.message > .tools svg { width: 16px; height: 16px; }
 .message:hover,.message:focus-within { background: color-mix(in srgb, var(--fill) 65%, transparent); }
-.message:hover .tools,.message:focus-within .tools,.message .tools:has([aria-expanded=true]) { opacity: 1; pointer-events: auto; }
-.message .thread-label { font-size: 12px; font-weight: 570; color: var(--accent-text); padding: 2px 0; gap: 6px; }
+.message:hover > .tools,.message:focus-within > .tools,.message > .tools:has([aria-expanded=true]) { opacity: 1;
+  pointer-events: auto; }
+.message .thread-label { font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--accent-text);
+  padding: var(--space-2) 0; gap: var(--space-6); }
 .message .thread-label:hover { text-decoration: underline; }
-.message .replies { margin-top: 7px; }
-.message .replies span { color: var(--muted); font-weight: 430; margin-left: 2px; font-size: 11px; }
-.message .reactions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
-.message .reactions button { display: inline-flex; gap: 5px; border: 1px solid var(--line); background: var(--sidebar); font-size: 14px;
-  min-height: 27px; padding: 2px 8px; border-radius: 15px; color: var(--secondary); }
-.message .reactions button.chosen { background: var(--accent-bg); color: var(--accent-text); border-color: var(--accent-line); }
+.message .replies { margin-top: var(--space-8); }
+.message .replies .reply-time { color: var(--muted); font-weight: var(--weight-body); margin-left: var(--space-2);
+  font-size: var(--text-time); }
+.message .reactions { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-top: var(--space-8); }
+.message .reactions button { display: inline-flex; gap: var(--space-4); border: var(--border-line);
+  background: var(--sidebar); font-size: var(--text-body);
+  min-height: 27px; padding: var(--space-2) var(--space-8); border-radius: var(--radius-control); color: var(--secondary); }
+.message .reactions button[aria-pressed=true] { background: var(--accent-bg); color: var(--accent-text);
+  border-color: var(--accent-line); }
 .message .reactions button:hover { border-color: var(--accent); }
-.message .reactions span { font-size: 12px; font-weight: 555; }
+.message .reactions span { font-size: var(--text-caption); font-weight: var(--weight-medium); }
 .message .reactions .react-add { width: 28px; padding: 0; }
-.reaction-picks { display: grid; grid-template-columns: repeat(4,1fr); gap: 2px; }
-.reaction-picks button { padding: 7px 5px; font-size: 19px; }
-.reaction-picks button:hover { background: var(--hover); }
-.inline-editor { display: flex; flex-direction: column; gap: 8px; padding-top: 5px; }
 .message.focused { background: var(--accent-bg); }
 @media (hover: none), (max-width: 760px) {
-  .message { gap: 9px; font-size: 14px; }
-  .message .tools { top: 0; right: 7px; opacity: 1; pointer-events: auto; background: transparent; border: 0; box-shadow: none; padding: 0; }
-  .message .tools .quick { display: none; }
+  .message { gap: var(--space-8); font-size: var(--text-body); }
+  .message > .tools { top: 0; right: 7px; opacity: 1; pointer-events: auto; background: transparent; border: 0;
+    box-shadow: none; padding: 0; }
+  .message > .tools .quick { display: none; }
   .message .byline { padding-right: 26px; }
   .message.grouped { padding-right: 41px; }
-  .message .tools .icon { height: 28px; }
 }
 </style>
