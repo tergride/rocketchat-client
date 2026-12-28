@@ -4,7 +4,7 @@ import { focusDesktop, watchNotices, sendNotice, desktopNotices, clearDeviceNoti
 export { notificationPermission } from '../../platform/notices'
 import type { StreamEvent } from '../../domain/model'
 import { notificationText } from '../../domain/settings'
-import { android, desktopLocked } from '../../platform/device'
+import { android, windows, desktopLocked } from '../../platform/device'
 import type { Workspace } from './workspace'
 
 interface Destination { key: string; rid: string; id: string }
@@ -40,7 +40,7 @@ export async function listenNotifications(lookup: (key: string) => Workspace | u
     if (!android) void focusDesktop().catch(() => undefined)
     open(target)
   }
-  if (android) {
+  if (android || windows) {
     await watchNotices(tap)
     return
   }
@@ -53,20 +53,24 @@ export async function listenNotifications(lookup: (key: string) => Workspace | u
 
 type Text = NonNullable<ReturnType<typeof notificationText>>
 
-async function show(ws: Workspace, id: number, normal: Text, onLock: Text | null, ticket?: string) {
+async function show(ws: Workspace, id: number, normal: Text, onLock: Text | null, ticket?: string, test = false) {
   const silent = !ws.settings.sound
   if (android) {
     await sendNotice({ account: ws.key, id, ticket, ...normal, publicTitle: onLock?.title, publicBody: onLock?.body, silent })
   } else {
-    const plugin = await desktopNotices()
     const text = ws.settings.locked !== 'same' && await desktopLocked() ? onLock : normal
-    if (text && !ws.closedSession) plugin.sendNotification({ id, ...text, silent })
+    if (!text || ws.closedSession || (!test && !targets.has(id))) return
+    if (windows) await sendNotice({ account: ws.key, id, ...text, silent })
+    else {
+      const plugin = await desktopNotices()
+      if (!ws.closedSession) plugin.sendNotification({ id, ...text, silent })
+    }
   }
 }
 
 export async function testNotification(ws: Workspace) {
   const text = { title: 'Rocket.Chat Client', body: t('settings.testBody') }
-  await show(ws, nextId(), text, ws.settings.locked === 'hidden' ? null : text)
+  await show(ws, nextId(), text, ws.settings.locked === 'hidden' ? null : text, undefined, true)
 }
 
 export async function notify(ws: Workspace, event: Extract<StreamEvent, { kind: 'notification' }>) {
@@ -90,6 +94,6 @@ export async function clearNotifications(key: string) {
   const ids = [...targets].filter(([, target]) => target.key === key).map(([id]) => ({ id }))
   for (const { id } of ids) targets.delete(id)
   if (key === 'demo' || !isTauri()) return
-  if (android) await clearDeviceNotices(key)
+  if (android || windows) await clearDeviceNotices(key)
   else if (ids.length) await (await desktopNotices()).removeActive(ids)
 }

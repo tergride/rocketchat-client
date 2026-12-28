@@ -2,10 +2,14 @@
 mod desktop;
 #[cfg(target_os = "android")]
 mod device;
+#[cfg(windows)]
+#[path = "windows_notices.rs"]
+mod device;
 mod downloads;
 mod net;
 #[cfg(desktop)]
 mod session;
+mod updates;
 mod uploads;
 mod vault;
 
@@ -41,6 +45,7 @@ pub fn run() {
     let app = tauri::Builder::default();
     #[cfg(desktop)]
     let app = app
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             desktop::show(app)
         }))
@@ -52,7 +57,12 @@ pub fn run() {
         .manage(uploads::Uploads::default());
     #[cfg(target_os = "android")]
     let app = app.plugin(tauri_plugin_rc_device::init());
+    #[cfg(windows)]
+    let app = app.manage(device::Listener::default());
     app.invoke_handler(tauri::generate_handler![
+        updates::check_update,
+        #[cfg(desktop)]
+        updates::install_update,
         net::api_request,
         net::asset_request,
         downloads::save_asset,
@@ -71,11 +81,11 @@ pub fn run() {
         device::device_status,
         #[cfg(target_os = "android")]
         device::device_background,
-        #[cfg(target_os = "android")]
+        #[cfg(any(windows, target_os = "android"))]
         device::device_notify,
-        #[cfg(target_os = "android")]
+        #[cfg(any(windows, target_os = "android"))]
         device::device_clear_notices,
-        #[cfg(target_os = "android")]
+        #[cfg(any(windows, target_os = "android"))]
         device::device_watch_notices
     ])
     .plugin(tauri_plugin_dialog::init())

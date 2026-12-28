@@ -23,6 +23,8 @@ export function preferences(value: unknown, base = defaults()): Preferences {
     language: v.fallback(v.picklist(['system', ...languages]), base.language),
     theme: v.fallback(v.picklist(['system', 'dark', 'light']), base.theme),
     dense: v.fallback(v.boolean(), base.dense),
+    autoUpdates: v.fallback(v.boolean(), base.autoUpdates),
+    betaUpdates: v.fallback(v.boolean(), base.betaUpdates),
     closeToTray: v.fallback(v.boolean(), base.closeToTray),
     enterToSend: v.fallback(v.boolean(), base.enterToSend),
     showPreviews: v.fallback(v.boolean(), base.showPreviews),

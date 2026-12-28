@@ -36,10 +36,19 @@ jobs:
       - name: Check release versions
         run: |
           python3 - <<'PY'
-          import json, tomllib
+          import json, re, tomllib
           version = json.load(open("package.json"))["version"]
-          assert json.load(open("src-tauri/tauri.conf.json"))["version"] == version
-          assert tomllib.load(open("src-tauri/Cargo.toml", "rb"))["package"]["version"] == version
+          assert re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-beta\.[1-9]\d*)?", version, re.ASCII)
+          config = json.load(open("src-tauri/tauri.conf.json"))
+          assert config["version"] == version
+          assert 1 <= config["bundle"]["android"]["versionCode"] <= 2100000000
+          assert config["plugins"]["updater"]["requireSignedVersion"] is True
+          lock = json.load(open("package-lock.json"))
+          assert lock["version"] == lock["packages"][""]["version"] == version
+          package = tomllib.load(open("src-tauri/Cargo.toml", "rb"))["package"]
+          assert package["version"] == version
+          packages = tomllib.load(open("src-tauri/Cargo.lock", "rb"))["package"]
+          assert [p["version"] for p in packages if p["name"] == package["name"]] == [version]
           PY
 
   build:
@@ -99,6 +108,19 @@ jobs:
         if: matrix.name == 'linux-x64'
         run: |
           npm run build:linux
+          # Debian orders a tilde before the corresponding stable version.
+          version=$(node -p "require('./package.json').version")
+          if [[ "$version" == *-beta.* ]]; then
+            deb=(src-tauri/target/release/bundle/deb/*.deb)
+            [[ ${#deb[@]} -eq 1 ]]
+            work=$(mktemp -d)
+            dpkg-deb --raw-extract "${deb[0]}" "$work"
+            deb_version=${version/-beta./~beta.}
+            sed -i "s/^Version: .*/Version: $deb_version/" "$work/DEBIAN/control"
+            dpkg-deb --root-owner-group --build "$work" "${deb[0]}"
+            test "$(dpkg-deb -f "${deb[0]}" Version)" = "$deb_version"
+            dpkg --compare-versions "$deb_version" lt "${version%-beta.*}"
+          fi
           sudo apt-get install -y ./src-tauri/target/release/bundle/deb/*.deb
           xvfb-run -a dbus-run-session -- bash -ec '
             /usr/bin/rocketchat-client &
@@ -119,6 +141,15 @@ jobs:
           app="src-tauri/target/$TARGET/release/bundle/macos/Rocket.Chat Client.app"
           codesign --verify --deep --strict "$app"
           lipo "$app/Contents/MacOS/rocketchat-client" -verify_arch "$ARCH"
+          COPYFILE_DISABLE=1 tar -czf updater.app.tar.gz -C "$(dirname "$app")" "$(basename "$app")"
+      - name: Save macOS updater archive
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}-updater
+          path: updater.app.tar.gz
+          if-no-files-found: error
+          retention-days: 14
       - name: Compile Apple Silicon tests on Intel
         if: matrix.name == 'macos-arm64' && github.event_name != 'workflow_dispatch'
         run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --target aarch64-apple-darwin --no-run
@@ -168,7 +199,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' package.json)
+          version=$(jq -er '.version' package.json)
+          flags=()
+          if [[ "$version" == *-beta.* ]]; then flags+=(--prerelease); fi
           mkdir release
           for platform in windows-x64 linux-x64 macos-arm64 macos-x64 android; do
             files=(packages/"$platform"/*)
@@ -176,8 +209,11 @@ jobs:
             name="RocketChat-Client-$version-$platform"
             if [[ "$platform" == android ]]; then name="$name-unsigned"; fi
             cp "${files[0]}" "release/$name.${files[0]##*.}"
+            if [[ "$platform" == macos-* ]]; then
+              cp "packages/$platform-updater/updater.app.tar.gz" "release/$name.app.tar.gz"
+            fi
           done
           (cd release && sha256sum * > SHA256SUMS)
-          gh release create "v$version" release/* --target "$GITHUB_SHA" --draft \
+          gh release create "v$version" release/* --target "$GITHUB_SHA" --draft "${flags[@]}" \
             --title "Rocket.Chat Client $version" \
-            --notes "For review. Verify signing and regenerate checksums after signing. The Android package is unsigned."
+            --notes "For review. Sign the Android APK and desktop updates, add updater.json, and regenerate checksums before publishing."

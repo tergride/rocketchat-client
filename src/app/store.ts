@@ -1,7 +1,7 @@
 import { language } from '../i18n'
 import type { TextKey } from '../i18n/catalog'
 import { reactive, shallowReactive, watch } from 'vue'
-import { android, device, isTauri } from '../platform/device'
+import { android, device, isTauri, windows } from '../platform/device'
 import { DemoClient, demoServer, demoUser } from '../demo/workspace'
 import { accountDefaults } from '../domain/settings'
 import type { Client, MediaKind, Server } from '../domain/model'
@@ -16,6 +16,7 @@ import { openExternal } from '../platform/files'
 import { clearNotifications, listenNotifications, notificationPermission, notify } from './sessions/notifications'
 
 import { AccountRegistry, type Profile } from '../storage/registry'
+import { applicationUpdates } from './updates'
 import { loadPreferences, preferencesKey } from '../storage/preferences'
 import { invalidateDownloads } from './messages/media'
 export type CreationDialog = 'create' | 'team' | 'teamChannel' | 'discussion'
@@ -26,6 +27,7 @@ export class ClientApp {
   readonly inspectServer = inspectServer
   readonly requestEmailCode = requestEmailCode
   readonly preferences = reactive(loadPreferences(android))
+  readonly updates = applicationUpdates(this.preferences, () => this.notice('settings.updateAvailable'))
   readonly db = new DeviceStorage()
   readonly profiles = reactive<Profile[]>([])
   readonly sessions = shallowReactive(new Map<string, Workspace>())
@@ -138,7 +140,7 @@ export class ClientApp {
         await ws.openTarget(target.rid, target.id, true)
       })
     }).catch(() => {
-      if (android) this.notice('errors.notificationHandler')
+      if (android || windows) this.notice('errors.notificationHandler')
     })
   }
 
@@ -181,7 +183,7 @@ export class ClientApp {
     profile.status = 'locked'
     this.sessions.delete(key)
     if (key === this.ui.selected) this.ui.dialog = ''
-    void clearNotifications(key).catch(() => undefined)
+    void clearNotifications(key).catch(() => this.notice('errors.cleanup'))
     void new Credentials(key).saveToken(null).catch(() => this.notice('errors.clearToken'))
     this.persistLater()
   }
@@ -286,7 +288,7 @@ export class ClientApp {
     profile.status = 'hidden'
     this.sessions.delete(key)
     if (ws && !ws.demo) void ws.client.logout().catch(() => this.notice('errors.offlineLogout'))
-    const cleared = clearNotifications(key).catch(() => undefined)
+    const cleared = clearNotifications(key).catch(() => this.notice('errors.cleanup'))
     if (reset) profile.settings = accountDefaults()
     if (this.ui.selected === key) this.ui.selected = this.accounts[0]?.identity.key ?? ''
     this.ui.signingOut = true

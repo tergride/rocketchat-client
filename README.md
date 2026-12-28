@@ -60,6 +60,24 @@ On Windows, use the installed app for [system notifications](https://v2.tauri.ap
 Click a notification while it is on screen to open the room.
 On Android, you can keep the connection open in the background. Notifications stop if Android stops the app.
 
+On Windows, signing out removes that account's notifications, including those delivered
+before a restart. Other accounts keep their notifications. Older builds did not group
+notifications by account. You can dismiss those entries manually in Notification Center.
+
+## Updates
+
+Go to **Settings → General → App updates** to check manually, turn off automatic checks,
+or include beta versions for all accounts. By default the client checks
+[stable releases on GitHub](https://github.com/tergride/rocketchat-client/releases)
+on startup and every six hours while running. The request excludes your workspace address and credentials.
+
+The beta channel includes stable releases. For example, `1.1.0` follows `1.1.0-beta.2`.
+Turning off beta versions never downgrades the installed app.
+
+For Windows NSIS, Linux DEB, and macOS, choose **Install and restart** when a signed
+update is available. The client verifies the signature and version before installation.
+On Android and for other formats, open the GitHub release and install the matching package manually.
+
 ## Build and test
 
 | Command | Result |

@@ -25,7 +25,14 @@
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFBMjAzQzVDQkJFRTIyRkQKUldUOUl1NjdYRHdnR2ovWXV1UnZrMjViRVltT1ZydUFxVzhoQnhsL25rN1hxMmxTbXpzS3MzQnUK",
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
+    "android": { "versionCode": 1000 },
     "active": true,
     "targets": "all",
     "category": "SocialNetworking",

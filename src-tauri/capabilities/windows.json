@@ -1,0 +1,6 @@
+{
+  "identifier": "windows-notifications",
+  "windows": ["main"],
+  "platforms": ["windows"],
+  "permissions": ["allow-device-notify", "allow-device-clear-notices", "allow-device-watch-notices"]
+}

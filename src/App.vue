@@ -61,13 +61,16 @@ function keys(event: KeyboardEvent) {
   }
 }
 
+let stopUpdates: (() => void) | undefined
 onMounted(() => {
+  stopUpdates = app.updates.start()
   window.addEventListener('languagechange', updateLanguage)
   window.addEventListener('focus', updateLanguage)
   document.addEventListener('keydown', keys)
   void app.init().catch(() => { app.ui.initializing = false; app.notice('errors.restore') })
 })
 onBeforeUnmount(() => {
+  stopUpdates?.()
   window.removeEventListener('languagechange', updateLanguage)
   window.removeEventListener('focus', updateLanguage)
   document.removeEventListener('keydown', keys)

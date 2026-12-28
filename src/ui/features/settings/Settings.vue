@@ -15,6 +15,7 @@ import { clearNotifications, notificationPermission, testNotification } from '@/
 import type { Workspace } from '@/app/sessions/workspace'
 import Accounts from '../accounts/Accounts.vue'
 import QueueItem from '../messages/QueueItem.vue'
+import AppUpdates from './AppUpdates.vue'
 import LanguageSelect from './LanguageSelect.vue'
 import StorageView from './StorageView.vue'
 
@@ -119,6 +120,7 @@ watch(() => props.ws?.settings.notifications, enabled => {
           <SettingRow v-model="prefs.closeToTray" :label="t('settings.minimize')"/>
           <p v-if="prefs.closeToTray" class="help">{{ t('settings.trayHint') }}</p>
         </template>
+        <AppUpdates v-if="isTauri()"/>
         <h3>{{ t('settings.messages') }}</h3>
         <SettingRow v-model="prefs.enterToSend" :label="t('settings.enterToSend')"/>
         <SettingRow v-if="settings" v-model="settings.sendTyping" :label="t('settings.typing')"/>

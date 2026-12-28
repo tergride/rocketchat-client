@@ -31,9 +31,13 @@ test('native commands match the platform adapters, handler and target-specific c
   const handlers = read('src-tauri/src/lib.rs').split('generate_handler![')[1]!.split('])')[0]!
   const registered = [...handlers.matchAll(/(?:#\[cfg\((.+?)\)\]\s*)?\w+::(\w+)/g)]
   expect(registered.map(match => match[2]!).sort()).toEqual(declared)
-  for (const [target, cfg] of [['main', undefined], ['desktop', 'desktop'], ['android', 'target_os = "android"']] as const) {
+  const notices = 'any(windows, target_os = "android")'
+  const targets: Record<string, (string | undefined)[]> = {
+    main: [undefined], desktop: ['desktop'], android: ['target_os = "android"', notices], windows: [notices],
+  }
+  for (const [target, conditions] of Object.entries(targets)) {
     const { permissions }: { permissions: string[] } = JSON.parse(read('src-tauri/capabilities/' + target + '.json'))
-    const expected = registered.filter(match => match[1] === cfg).map(match => 'allow-' + match[2]!.replaceAll('_', '-'))
+    const expected = registered.filter(match => conditions.includes(match[1])).map(match => 'allow-' + match[2]!.replaceAll('_', '-'))
     expect(permissions.filter(p => p.startsWith('allow-')).sort(), target).toEqual(expected.sort())
   }
 })

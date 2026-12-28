@@ -2,6 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { t } from '../i18n'
 import type { Network } from '../domain/settings'
 
+export const windows = typeof navigator !== 'undefined' && /Windows NT/i.test(navigator.userAgent)
 export const android = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent)
 
 export function network(): Network {

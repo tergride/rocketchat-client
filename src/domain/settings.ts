@@ -12,6 +12,8 @@ export interface Preferences {
   language: LanguagePreference
   theme: 'light' | 'dark' | 'system'
   dense: boolean
+  autoUpdates: boolean
+  betaUpdates: boolean
   closeToTray: boolean
   enterToSend: boolean
   showPreviews: boolean
@@ -38,6 +40,7 @@ export const accountDefaults = (): AccountSettings => ({
 
 export function defaults(mobile = false): Preferences {
   return {
+    autoUpdates: true, betaUpdates: false,
     language: 'system', theme: 'system', dense: false, closeToTray: false, enterToSend: !mobile, showPreviews: true,
     historyMB: mobile ? 500 : 2048, historyDays: mobile ? 180 : 0,
     mediaMB: mobile ? 1024 : 5120, mediaDays: mobile ? 30 : 90, outboxMB: mobile ? 500 : 2048,
