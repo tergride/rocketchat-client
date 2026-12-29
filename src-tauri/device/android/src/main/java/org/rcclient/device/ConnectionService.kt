@@ -32,7 +32,7 @@ class ConnectionService : Service() {
             manager.createNotificationChannel(NotificationChannel(channel, channelName, NotificationManager.IMPORTANCE_LOW))
         }
         val notice = NotificationCompat.Builder(this, channel)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_rc_message)
             .setContentTitle("Rocket.Chat Client")
             .setContentText(body)
             .setOngoing(true)

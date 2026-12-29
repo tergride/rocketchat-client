@@ -44,7 +44,7 @@ internal class MessageNotices(private val context: Context) {
             check(manager.getNotificationChannel(channel).importance != NotificationManager.IMPORTANCE_NONE)
         }
         fun builder(title: String, body: String) = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_rc_message)
             .setContentTitle(title.take(180))
             .setContentText(body.take(240))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)

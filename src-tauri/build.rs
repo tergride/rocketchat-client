@@ -19,6 +19,7 @@ fn main() {
         "device_clear_notices",
         "device_watch_notices",
     ];
+    println!("cargo:rerun-if-changed=icons/icon.ico");
     let manifest = tauri_build::AppManifest::new().commands(COMMANDS);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("failed to configure application permissions");

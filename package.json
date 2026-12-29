@@ -2,7 +2,10 @@
   "name": "rocketchat-client",
   "private": true,
   "version": "0.1.0",
-  "description": "Independent API client for Rocket.Chat workspaces",
+  "description": "Independent desktop and Android client for Rocket.Chat",
+  "author": "Tergride",
+  "homepage": "https://github.com/tergride/rocketchat-client",
+  "repository": "github:tergride/rocketchat-client",
   "type": "module",
   "engines": {
     "node": "^22.18.0 || ^24.0.0 || >=26.0.0"
@@ -21,7 +24,8 @@
     "build:desktop": "tauri build --no-bundle",
     "build:windows": "tauri build --bundles nsis",
     "build:linux": "tauri build --bundles deb",
-    "android:init": "tauri android init --ci --skip-targets-install && tauri icon public/mark.svg",
+    "icons": "tauri icon src-tauri/icons.json",
+    "android:init": "tauri android init --ci --skip-targets-install && npm run icons",
     "android": "tauri android dev",
     "build:android": "tauri android build --ci --apk --target aarch64 armv7 x86_64",
     "build:android:debug": "tauri android build --ci --apk --debug --target aarch64 armv7 x86_64"

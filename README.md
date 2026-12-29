@@ -85,6 +85,7 @@ On Android and for other formats, open the GitHub release and install the matchi
 | `npm run dev` | Serves the browser demo through Vite. Development mode allows access to a local test API |
 | `npm run check` | Runs ESLint, type checks, the UI build, and Vitest |
 | `npm run build` | Checks types and builds the UI in `dist/` |
+| `npm run icons` | Regenerates desktop icons from `public/mark.svg` and refreshes Android launcher resources after `npm run android:init` |
 | `npm run build:desktop` | Builds an executable for the current OS in `src-tauri/target/release/` without an installer |
 | `npm run build:windows` | Builds a per-user Windows NSIS installer in `src-tauri/target/release/bundle/nsis/` |
 | `npm run build:linux` | Builds a Debian package for the current Linux system in `src-tauri/target/release/bundle/deb/` |

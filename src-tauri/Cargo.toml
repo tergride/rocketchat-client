@@ -1,7 +1,10 @@
 [package]
 name = "rocketchat-client"
 version = "0.1.0"
-description = "Independent Rocket.Chat client"
+description = "Independent desktop and Android client for Rocket.Chat"
+authors = ["Tergride"]
+homepage = "https://github.com/tergride/rocketchat-client"
+repository = "https://github.com/tergride/rocketchat-client"
 edition = "2021"
 rust-version = "1.92"
 publish = false

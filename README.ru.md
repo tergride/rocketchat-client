@@ -86,6 +86,7 @@ npm run desktop
 | `npm run dev` | Демо в браузере через Vite. В режиме разработки разрешён доступ к локальному тестовому API |
 | `npm run check` | ESLint, проверка типов, сборка интерфейса и Vitest |
 | `npm run build` | Проверка типов и сборка интерфейса в `dist/` |
+| `npm run icons` | Генерирует значки настольных ОС из `public/mark.svg` и обновляет значки запуска Android после `npm run android:init` |
 | `npm run build:desktop` | Исполняемый файл для текущей ОС в `src-tauri/target/release/` без создания установщика |
 | `npm run build:windows` | Установщик NSIS для текущего пользователя Windows в `src-tauri/target/release/bundle/nsis/` |
 | `npm run build:linux` | Пакет Debian для текущей Linux-системы в `src-tauri/target/release/bundle/deb/` |

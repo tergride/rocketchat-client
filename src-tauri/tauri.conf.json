@@ -33,8 +33,18 @@
   },
   "bundle": {
     "android": { "versionCode": 1000 },
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    },
     "active": true,
     "targets": "all",
+    "publisher": "Tergride",
+    "homepage": "https://github.com/tergride/rocketchat-client",
+    "copyright": "© 2026 Tergride",
+    "shortDescription": "Independent desktop and Android client for Rocket.Chat",
     "category": "SocialNetworking",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
   }
