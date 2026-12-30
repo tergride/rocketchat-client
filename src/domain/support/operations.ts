@@ -25,9 +25,6 @@ export interface Behavior {
   sender: 'queue' | 'custom'
   name: string
   text: string
-  target: string
-  timeout: number
-  fallback: string
 }
 export interface Trigger {
   id: string
@@ -40,16 +37,10 @@ export interface Trigger {
 }
 
 export function newBehavior(): Behavior {
-  return { kind: 'send-message', sender: 'queue', name: '', text: '', target: '', timeout: 5000, fallback: '' }
+  return { kind: 'send-message', sender: 'queue', name: '', text: '' }
 }
 export function newTrigger(): Trigger {
   return { id: '', name: '', description: '', enabled: false, runOnce: true, conditions: [{ name: 'page-url', value: '' }], actions: [newBehavior()] }
-}
-export function validService(value: string) {
-  try {
-    const url = new URL(value)
-    return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password && !url.hash
-  } catch { return false }
 }
 export function validTrigger(rule: Trigger) {
   return !!rule.name.trim() && rule.conditions.length > 0 && rule.actions.length > 0 &&
@@ -59,7 +50,7 @@ export function validTrigger(rule: Trigger) {
       return item.name === 'chat-opened-by-visitor' || item.name === 'after-guest-registration'
     }) &&
     rule.actions.every(item => (item.sender === 'queue' || !!item.name.trim()) &&
-      (item.kind === 'send-message' ? !!item.text.trim() : validService(item.target) && Number.isSafeInteger(item.timeout) && item.timeout >= 0))
+      item.kind === 'send-message' && !!item.text.trim())
 }
 
 export interface OperationsApi {

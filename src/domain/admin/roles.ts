@@ -39,7 +39,7 @@ const hiddenSettings = new Set([
 ])
 
 export function availableSetting(id: string) {
-  return !hiddenSettings.has(id) && !/^(?:ABAC|AI_Center|Apps_Framework|Device_Management|Enterprise|Federation|LDAP|OTR|Outlook_Calendar|SAML|VideoConf|Video_Conference|WebRTC|XMPP|VoIP)(?:$|_)/.test(id)
+  return !hiddenSettings.has(id) && !/^(?:ABAC|AI_Center|Apps_Framework|Device_Management|Enterprise|Federation|LDAP|Message_Read_Receipt|OTR|Outlook_Calendar|SAML|VideoConf|Video_Conference|WebRTC|XMPP|VoIP)(?:$|_)/.test(id)
 }
 
 export function visiblePermission(id: string) {

@@ -1,6 +1,6 @@
 import { ClientError } from '../../domain/errors'
 import { conditionTypes, validSchedule, validTrigger, week, type OperationsApi, type Schedule, type Trigger } from '../../domain/support/operations'
-import { number, object, required, rows, string, type Json } from '../json'
+import { object, required, rows, string, type Json } from '../json'
 import { page, pageSize, segment } from '../results'
 import type { Transport } from '../transport'
 
@@ -18,7 +18,6 @@ export function trigger(row: Json): Trigger {
       if (item.name !== 'send-message' && item.name !== 'use-external-service') throw new ClientError('unsupported')
       return {
         kind: item.name, sender: data.sender === 'custom' ? 'custom' : 'queue', name: string(data.name), text: string(data.msg),
-        target: string(data.serviceUrl), timeout: data.serviceTimeout == null ? 5000 : number(data.serviceTimeout), fallback: string(data.serviceFallbackMessage),
       }
     }),
   }
@@ -35,9 +34,7 @@ export function triggerBody(rule: Trigger) {
     actions: rule.actions.map(action => ({
       name: action.kind, params: {
         sender: action.sender, name: action.sender === 'custom' ? action.name.trim() : undefined,
-        ...action.kind === 'send-message' ? { msg: action.text } : {
-          serviceUrl: action.target.trim(), serviceTimeout: action.timeout, serviceFallbackMessage: action.fallback,
-        },
+        msg: action.text,
       },
     })),
   }

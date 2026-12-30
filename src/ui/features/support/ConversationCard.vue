@@ -99,8 +99,9 @@ function route(target: Routing, note: string) {
 }
 function commit() {
   const data = fields.value
+  const original = visitor.value
   if (mode.value === 'return' && rights.value.requeue) update(() => api.requeue(room.rid))
-  if (mode.value === 'edit' && data && rights.value.edit) update(() => api.edit({ ...room, fields: roomFields.value, topic: topic.value, tags: tags.value }, data))
+  if (mode.value === 'edit' && data && original && rights.value.edit) update(() => api.edit({ ...room, fields: roomFields.value, topic: topic.value, tags: tags.value }, data, original))
   if (mode.value === 'transcript' && rights.value.transcript) update(() => api.transcript(room.rid,
     room.transcript ? undefined : { email: email.value.trim(), subject: subject.value.trim() }))
 }
@@ -155,8 +156,9 @@ function commit() {
     <form v-else class="stack" @submit.prevent="commit">
       <template v-if="mode === 'edit' && fields">
         <TextField v-model="fields.name" :label="t('support.visitor')" required/>
-        <TextField v-model="fields.email" type="email" :label="t('support.email')"/>
-        <TextField v-model="fields.phone" type="tel" :label="t('support.phone')"/>
+        <TextField v-model="fields.email" :disabled="fields.multipleEmails" type="email" :label="t('support.email')"/>
+        <TextField v-model="fields.phone" :disabled="fields.multiplePhones" type="tel" :label="t('support.phone')"/>
+        <Notice v-if="fields.multipleEmails || fields.multiplePhones">{{ t('support.multipleContacts') }}</Notice>
         <ExtraFields v-model="fields.fields" :definitions="definitions.visitor"/>
         <TextField v-model="topic" :label="t('support.topic')"/>
         <ExtraFields v-model="roomFields" :definitions="definitions.room"/>

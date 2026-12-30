@@ -21,6 +21,8 @@ function user(row: Json): AdminUser {
   const primary = object(array(row.emails)[0])
   return {
     id: required(row._id), name: string(row.name), username: string(row.username),
+    bio: string(row.bio), nickname: string(row.nickname),
+    customFields: Object.fromEntries(Object.entries(object(row.customFields)).flatMap(([key, value]) => typeof value === 'string' ? [[key, value]] : [])),
     email: string(primary.address), verified: primary.verified === true, type: string(row.type),
     active: row.active === true, federated: row.federated === true, roles: strings(row.roles), lastLogin: time(row.lastLogin),
     required: row.requirePasswordChange === true, reason: string(row.reason),
@@ -101,6 +103,21 @@ export class AdminConsole implements Administration {
 
   private async requireMail() {
     if (!await this.smtpConfigured()) throw new ClientError('invalid', 'admin.mailOff')
+  }
+
+  async inviteByEmail(emails: string[]) {
+    if (!emails.length || emails.some(email => !/^[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+$/u.test(email))) throw new ClientError('invalid')
+    await this.requireMail()
+    await this.api.post('sendInvitationEmail', { emails })
+  }
+
+  async setAvatar(userId: string, file: File) {
+    if (!userId || userId === this.ownerId || !file.size || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+      throw new ClientError('invalid', 'accounts.avatarInvalid')
+    }
+    const current = await this.account(userId)
+    if (current.federated || current.type === 'app') throw new ClientError('denied')
+    await this.api.uploadAvatar(file, undefined, userId)
   }
 
   async saveUser(id: string, fields: UserFields, verification?: Verification) {

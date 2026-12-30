@@ -23,7 +23,8 @@ import { clearNotifications, listenNotifications, notificationPermission, notify
 
 import { AccountRegistry, type Profile } from '../storage/registry'
 import { applicationUpdates } from './updates'
-import { loadPreferences, preferencesKey } from '../storage/preferences'
+import { loadPreferences, restorePreferences, savePreferences } from '../storage/preferences'
+import { nativeRecords } from '../platform/records'
 import { invalidateDownloads } from './messages/media'
 export type CreationDialog = 'create' | 'team' | 'teamChannel' | 'discussion'
 export type Dialog = '' | 'login' | 'settings' | 'accounts' | CreationDialog | 'directory' | 'person' | 'profile' | 'status' | 'logout' | 'invite' | 'shortcuts' | 'calendar' | 'admin' | 'support' | 'phone' | 'announcements' | 'hideRoom' | 'readAll' | 'encryption'
@@ -71,7 +72,7 @@ export class ClientApp {
 
   constructor() {
     watch(this.preferences, value => {
-      this.save(preferencesKey, { ...value, version: 2 })
+      void savePreferences(value).catch(() => this.notice('errors.saveSettings'))
       this.scheduleTrim()
     })
     watch(this.profiles, () => this.persist(), { deep: true })
@@ -89,11 +90,6 @@ export class ClientApp {
         }
       })
     }
-  }
-
-  private save(key: string, value: unknown) {
-    try { localStorage.setItem(key, JSON.stringify(value)) }
-    catch { this.notice('errors.saveSettings') }
   }
 
   private async setupTray() {
@@ -124,6 +120,10 @@ export class ClientApp {
   }
 
   async init() {
+    if (nativeRecords) {
+      try { Object.assign(this.preferences, await restorePreferences()) }
+      catch { this.notice('errors.saveSettings') }
+    }
     const stored = await this.registry.load()
     this.profiles.push(...stored.accounts)
     this.ui.selected = this.accounts.find(p => p.identity.key === stored.selected)?.identity.key ?? this.accounts[0]?.identity.key ?? ''

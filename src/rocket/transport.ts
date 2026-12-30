@@ -249,8 +249,8 @@ export class Transport {
     return this.multipart('/api/v1/rooms.media/' + encodeURIComponent(rid), file, name, progress, signal, content)
   }
 
-  uploadAvatar(file: File, service?: string) {
-    return this.multipart('/api/v1/users.setAvatar', file, file.name, () => {}, new AbortController().signal, service)
+  uploadAvatar(file: File, service?: string, avatarUserId?: string) {
+    return this.multipart('/api/v1/users.setAvatar', file, file.name, () => {}, new AbortController().signal, service, undefined, avatarUserId)
   }
 
   uploadAsset(name: string, file: File) {
@@ -263,13 +263,14 @@ export class Transport {
     return this.multipart('/api/v1/' + endpoint, file ?? new Blob(), file?.name ?? '', () => {}, new AbortController().signal, undefined, fields)
   }
 
-  private async multipart(path: string, file: Blob, name: string, progress: (percent: number) => void, signal: AbortSignal, content?: string, fields?: ResourceFields) {
+  private async multipart(path: string, file: Blob, name: string, progress: (percent: number) => void, signal: AbortSignal, content?: string, fields?: ResourceFields, avatarUserId?: string) {
     const call = { server: this.server, path, auth: this.auth }
     try {
       let response: Reply
-      if (isTauri()) response = await nativeUpload(call, file, name, progress, signal, content, fields)
+      if (isTauri()) response = await nativeUpload(call, file, name, progress, signal, content, fields, avatarUserId)
       else {
         const form = new FormData()
+        if (avatarUserId && path === '/api/v1/users.setAvatar') form.append('userId', avatarUserId)
         if (content) form.append(path === '/api/v1/users.setAvatar' ? 'service' : 'content', content)
         if (path === '/api/v1/assets.setAsset' && fields) {
           form.append('assetName', fields.name)

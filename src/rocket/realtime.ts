@@ -74,13 +74,6 @@ export function decodeEvent(frame: Json, userId: string, room: string | undefine
     return { kind: 'message', message: decodeMessage(item, userId) }
   }
   if (frame.collection === 'stream-notify-room' && room && scope === room) {
-    if (key === room + '/messagesRead') {
-      const until = time(item.until)
-      const thread = string(item.tmid)
-      if (!until || (item.rid != null && item.rid !== room) ||
-          (item.tmid != null && (!thread || thread.length > 256 || /[\s/]/.test(thread)))) return
-      return { kind: 'messages-read', rid: room, until, thread: thread || undefined }
-    }
     if (type === 'e2e.keyRequest' && string(args[0])) return { kind: 'key-request', rid: room, keyId: string(args[0]) }
     if (type === 'deleteMessage' && string(item._id)) return { kind: 'delete', rid: room, id: string(item._id) }
     if (type === 'deleteMessageBulk' && (!item.rid || item.rid === room)) {
@@ -172,7 +165,6 @@ export function connectStream(server: string, auth: Auth, emit: Emit, open = ope
   let connected = false
   let session: string | undefined
   let room: string | undefined
-  let receipts = false
   let connection: Socket | undefined
   let attempt = 0
   let sequence = 0
@@ -252,7 +244,6 @@ export function connectStream(server: string, auth: Auth, emit: Emit, open = ope
     roomSubs.push(sub('room-messages', room), sub('notify-room', room + '/deleteMessage'),
       sub('notify-room', room + '/deleteMessageBulk'), sub('notify-room', room + '/user-activity'),
       sub('notify-room', room + '/e2e.keyRequest'))
-    if (receipts) roomSubs.push(sub('notify-room', room + '/messagesRead'))
   }
 
   function receive(epoch: number, raw: string) {
@@ -341,10 +332,9 @@ export function connectStream(server: string, auth: Auth, emit: Emit, open = ope
       }
       for (const key of next) if (!queues.has(key)) queues.set(key, sub('livechat-inquiry-queue-observer', key))
     },
-    watch(rid, readReceipts = false) {
-      if (room === rid && receipts === readReceipts) return
+    watch(rid) {
+      if (room === rid) return
       room = rid
-      receipts = readReceipts
       if (connected) subscribeRoom()
     },
     activity(away) {

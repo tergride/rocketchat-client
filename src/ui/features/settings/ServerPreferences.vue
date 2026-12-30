@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { android } from '@/platform/device'
 import { Play } from '@lucide/vue'
 import { t } from '@/i18n'
 import type { Workspace } from '@/app/sessions/workspace'
@@ -64,7 +65,7 @@ const options = computed(() => [
 ])
 const levels = computed(() => [
   { value: 'all', label: t('rooms.allMessages') }, { value: 'mentions', label: t('rooms.onlyMentions') },
-  { value: 'nothing', label: t('rooms.none') },
+  { value: 'nothing', label: t('rooms.none') }, { value: 'default', label: t('settings.serverDefault') },
 ] as const)
 
 let generation = 0
@@ -107,6 +108,7 @@ async function save() {
   <div class="stack">
     <p class="help">{{ t('settings.syncServer', { name: ws.server.name, username: '@' + ws.user.username }) }}</p>
     <div v-if="alerts">
+      <Notice v-if="android">{{ t('settings.activeDelivery') }}</Notice>
       <SettingRow v-for="key in channels" :key="key" :label="t(`settings.${key}`)">
         <SelectField v-model="draft[key]" :disabled="busy || !available(key)" :options="key === 'emailNotificationMode' ? levels.slice(1) : levels"/>
       </SettingRow>

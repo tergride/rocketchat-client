@@ -40,6 +40,11 @@ class EntryArgs {
 }
 
 @InvokeArg
+class RecordArgs {
+    lateinit var request: String
+}
+
+@InvokeArg
 class TapArgs {
     lateinit var channel: Channel
 }
@@ -161,6 +166,7 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
         private const val PROVIDER = "AndroidKeyStore"
         private val SLOT = Regex("[a-f0-9]{64}")
         private val worker = Executors.newSingleThreadExecutor()
+        private var records: LocalRecords? = null
     }
 
     override fun load(webView: WebView) {
@@ -196,6 +202,20 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
     private fun entry(slot: String): AtomicFile {
         require(SLOT.matches(slot))
         return AtomicFile(File(activity.noBackupFilesDir, "rc-v1-" + slot))
+    }
+
+    @Command
+    fun localRecords(invoke: Invoke) {
+        val args = invoke.parseArgs(RecordArgs::class.java)
+        worker.execute {
+            try {
+                val store = records ?: LocalRecords(activity.applicationContext).also { records = it }
+                val value = store.request(org.json.JSONObject(args.request))
+                invoke.resolve(JSObject().apply { put("value", value) })
+            } catch (_: Exception) {
+                invoke.reject("storage-unavailable")
+            }
+        }
     }
 
     @Command

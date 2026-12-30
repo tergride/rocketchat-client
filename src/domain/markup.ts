@@ -1,6 +1,7 @@
 import emojibase from 'emojibase-data/en/shortcodes/emojibase.json'
 import joypixels from 'emojibase-data/en/shortcodes/joypixels.json'
 import { parseTimestamp, type MessageTimestamp } from './timestamp'
+import { concealSpoilers } from './spoilers'
 import { emoticons } from './emoticons'
 import { externalLink } from './urls'
 
@@ -89,27 +90,38 @@ export function onlyEmoji(value: string) {
 }
 
 export interface Span {
-  type: 'text' | 'strong' | 'em' | 'del' | 'code' | 'pre' | 'quote' | 'mention' | 'link' | 'marker' | 'math' | 'timestamp'
+  type: 'text' | 'strong' | 'em' | 'del' | 'code' | 'pre' | 'quote' | 'mention' | 'link' | 'marker' | 'math' | 'timestamp' | 'spoiler' | 'heading' | 'divider' | 'task' | 'color' | 'table'
   value: string
   href?: string
   children?: Span[]
+  level?: number
+  table?: Span[][][]
+  alignment?: ('left' | 'right' | 'center')[]
   language?: string
   display?: boolean
   timestamp?: MessageTimestamp
 }
 
 export interface MarkupOptions {
+  colors?: boolean
   useEmojis?: boolean
   convertAsciiEmoji?: boolean
   katex?: { parenthesis: boolean; dollar: boolean }
 }
 
 const inline = new RegExp([
+  /^\|\|\r?\n(?<hiddenBlock>[\s\S]+?)\r?\n\|\|[ \t]*$/u,
+  /\|\|(?<hidden>(?:(?!\|\|)[^\r\n])+)\|\|/u,
+  /^(?<heading>#{1,6})[ \t]+(?<headingText>[^\n]+)/u,
+  /^(?<divider>---+|\*\*\*+|___+)[ \t]*$/u,
+  /^(?<task>(?:[*+-]|\d{1,9}\.)[ \t]+\[[xX ]\])[ \t]+/u,
+  /^(?<table>\|[^\n]+\|\r?\n\|(?:[ \t]*:?-+:?[ \t]*\|)+(?:\r?\n\|[^\n]+\|)*)$/u,
+  /color:(?<color>#(?:[a-fA-F0-9]{8}|[a-fA-F0-9]{6}|[a-fA-F0-9]{3,4}))(?![\da-fA-F])/u,
   /^(?:[*+-]|\d{1,9}\.)[ \t]+/u,
   /```(?:(?<language>[\w+.#-]{0,40})\n)?(?<pre>[\s\S]*?)```|`(?<code>[^`\n]+)`/u,
   /^> (?<quote>[^\n]+)/u,
-  /\[(?<caption>[^\]\n]{1,256})\]\((?<href>https?:\/\/[^\s)]+)\)/u,
-  /(?<url>https?:\/\/[^\s<>"`]+)/u,
+  /\[(?<caption>[^\]|\n]{1,256})\]\((?<href>https?:\/\/[^\s)]+)\)/u,
+  /(?<url>https?:\/\/[^\s<>"`|]+)/u,
   /(?<stamp><t:[\dTtZDFdfR.:+-]{4,40}>)/u,
   /(?<formula>\\\([^\n]{1,2048}?\\\)|\\\[[\s\S]{1,4096}?\\\]|\$\$[^$]{1,4096}\$\$|\$[^$\n]{1,2048}\$)/u,
   /\\(?<escaped>[*_`~$#@.]|<t:[\dTtZDFdfR.:+-]{4,40}>)/u,
@@ -119,6 +131,20 @@ const inline = new RegExp([
   /(?<![\p{Letter}\d])(?<mention>[@#][\p{Letter}\d_-][\p{Letter}\d_.-]{0,127})/u,
   /(?<symbol>:[+\w-]{1,96}:)/u,
 ].map(rule => rule.source).join('|'), 'gmu')
+
+function tableCells(line: string) {
+  const row = line.slice(1, -1)
+  const cells: string[] = []
+  let start = 0
+  // Paired pipes inside a spoiler belong to the cell, not to the table grid.
+  for (const match of row.matchAll(/\|\|(?:(?!\|\|)[^\r\n])+\|\||\|/g)) {
+    if (match[0] !== '|') continue
+    cells.push(row.slice(start, match.index).trim())
+    start = match.index + 1
+  }
+  cells.push(row.slice(start).trim())
+  return cells
+}
 
 // Rendering uses a fixed set of components. A shared limit bounds work across nested emphasis and quotes.
 export function spans(value: string, quoteLabel: string, options: MarkupOptions = {}): Span[] {
@@ -138,6 +164,35 @@ export function spans(value: string, quoteLabel: string, options: MarkupOptions 
       if (match.index > index) plain(input.slice(index, match.index))
       const { pre, language, code, quote, caption, href, url, bold, strong, em, del, mention, symbol, stamp, formula, escaped } = match.groups!
       index = match.index + whole.length
+      const { hidden, hiddenBlock, heading, headingText, divider, task, color, table } = match.groups!
+      const nested = (text: string): Span[] => depth < 6 ? parse(text, depth + 1) : [{ type: 'text', value: concealSpoilers(text) }]
+      if (hidden || hiddenBlock) {
+        values.push({ type: 'spoiler', value: '•••', display: !!hiddenBlock, children: nested((hiddenBlock || hidden)!) })
+        continue
+      }
+      if (heading && headingText) {
+        values.push({ type: 'heading', level: heading.length, value: headingText, children: nested(headingText) })
+        continue
+      }
+      if (divider) { values.push({ type: 'divider', value: '' }); continue }
+      if (task) { values.push({ type: 'task', value: task.endsWith('[ ]') ? '☐ ' : '☑ ' }); continue }
+      if (color) {
+        if (options.colors === false) plain(whole)
+        else values.push({ type: 'color', value: color })
+        continue
+      }
+      if (table) {
+        const [header, rules, ...rows] = table.split(/\r?\n/).map(tableCells)
+        if (!header || !rules || rules.length !== header.length || rows.some(row => row.length !== rules.length) ||
+            header.length > 32 || (rows.length + 1) * header.length > remaining) {
+          plain(concealSpoilers(whole))
+          continue
+        }
+        remaining -= (rows.length + 1) * header.length
+        values.push({ type: 'table', value: table, table: [header, ...rows].map(row => row.map(nested)),
+          alignment: rules.map(rule => rule.endsWith(':') ? rule.startsWith(':') ? 'center' : 'right' : 'left') })
+        continue
+      }
       if (/^(?:[*+-]|\d{1,9}\.)[ \t]+$/.test(whole)) values.push({ type: 'marker', value: /^\d/.test(whole) ? whole : '• ' })
       else if (pre !== undefined) values.push({ type: 'pre', value: pre, language: language?.toLowerCase() || undefined })
       else if (code) values.push({ type: 'code', value: code })
@@ -168,7 +223,7 @@ export function spans(value: string, quoteLabel: string, options: MarkupOptions 
           continue
         }
         const type = quote ? 'quote' : em ? 'em' : del ? 'del' : 'strong'
-        const children = depth < 6 ? parse(content, depth + 1) : [{ type: 'text' as const, value: content }]
+        const children = nested(content)
         values.push({ type, value: children.map(child => child.value).join(''), children })
       } else if (mention) {
         const name = mention.replace(/\.+$/, '')
@@ -176,7 +231,7 @@ export function spans(value: string, quoteLabel: string, options: MarkupOptions 
         plain(mention.slice(name.length))
       } else plain(symbol && renderEmoji ? asEmoji(symbol) : whole)
     }
-    plain(input.slice(index))
+    plain(remaining < 0 ? concealSpoilers(input.slice(index)) : input.slice(index))
     return values
   }
   return parse(value, 0)

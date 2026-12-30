@@ -4,6 +4,21 @@ use tauri_plugin_rc_device::{Notice, Status};
 pub type Device<'a> = tauri::State<'a, tauri_plugin_rc_device::Device<tauri::Wry>>;
 
 #[tauri::command]
+pub async fn device_records(device: Device<'_>, request: String) -> Result<String, Failure> {
+    if request.len() > 2 * 1024 * 1024 {
+        return Err("invalid-records");
+    }
+    let input: serde_json::Value = serde_json::from_str(&request).map_err(|_| "invalid-records")?;
+    match input.get("op").and_then(|value| value.as_str()) {
+        Some(
+            "open" | "space" | "cleaned" | "begin" | "list" | "read" | "write" | "batch" | "commit"
+            | "abort",
+        ) => device.local_records(&request).await,
+        _ => Err("invalid-records"),
+    }
+}
+
+#[tauri::command]
 pub async fn device_status(
     device: Device<'_>,
     diagnostics: Option<bool>,

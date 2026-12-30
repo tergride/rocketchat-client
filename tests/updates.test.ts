@@ -6,7 +6,7 @@ import { defaults } from '../src/domain/settings'
 import { preferences } from '../src/storage/preferences'
 import { updates } from '../src/platform/updates'
 
-vi.mock('../src/platform/device', () => ({ isTauri: () => true }))
+vi.mock('../src/platform/device', () => ({ android: false, isTauri: () => true }))
 vi.mock('../src/platform/updates', () => ({
   updates: { current: async () => '1.0.0', check: vi.fn(), install: vi.fn(), release: vi.fn() },
 }))

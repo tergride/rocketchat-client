@@ -28,6 +28,8 @@ export interface Conversation {
 }
 
 export interface Visitor {
+  multipleEmails: boolean
+  multiplePhones: boolean
   id: string
   name: string
   email: string
@@ -45,7 +47,13 @@ export interface FinishRequest {
   transcript?: { email: string; subject: string } | false
 }
 export type CleanupScope = { kind: 'all' } | { kind: 'departments'; ids: string[] }
-export type ConversationFilter = { scope: Scope; supervise?: boolean; closed: boolean; query: string; department: string }
+export interface ConversationOptions {
+  createdAt?: { start?: string; end?: string }
+  closedAt?: { start?: string; end?: string }
+  agents?: string[]
+  customFields?: Record<string, string>
+}
+export type ConversationFilter = ConversationOptions & { scope: Scope; supervise?: boolean; closed: boolean; query: string; department: string }
 
 export interface SupportApi {
   readonly contacts: ContactsApi
@@ -65,8 +73,8 @@ export interface SupportApi {
   removeClosed(roomId: string): Promise<void>
   clearClosed(scope: CleanupScope): Promise<number>
   join(roomId: string): Promise<void>
-  edit(room: Conversation, visitor: Visitor): Promise<void>
-  destinations(department: boolean, query: string, offset: number): Promise<Results<Destination>>
+  edit(room: Conversation, visitor: Visitor, original: Visitor): Promise<void>
+  destinations(department: boolean, query: string, offset: number, onlyAvailable?: boolean): Promise<Results<Destination>>
   transfer(roomId: string, target: Routing, comment: string): Promise<void>
   requeue(roomId: string): Promise<void>
   transcript(rid: string, request?: { email: string; subject: string }): Promise<void>

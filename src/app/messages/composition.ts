@@ -11,7 +11,6 @@ type Session = Pick<Workspace, 'state' | 'identity' | 'root' | 'settings' | 'dis
   'usingPlain' | 'client' | 'room' | 'feeds' | 'closedSession' | 'refreshPolicy' | 'management' | 'findRoom' | 'refreshRooms' | 'openRoom' | 'activity'>
 
 export class Composition {
-  private catalogue?: Promise<string[]>
 
   constructor(
     private readonly session: Session,
@@ -27,16 +26,6 @@ export class Composition {
     const hasReplies = !!root?.replies || !!thread && (state.queue.some(item => item.rid === state.current && item.thread === thread) ||
       feeds.get(state.current).some(item => item.thread === thread))
     return mirrorReply(identity.preference, hasReplies ? 1 : 0)
-  }
-
-  async commands() {
-    const { client, online, room } = this.session
-    if (!client.commands || !online || room?.encrypted) return []
-    this.catalogue ??= client.commands().catch(() => {
-      this.catalogue = undefined
-      return []
-    })
-    return this.catalogue
   }
 
   async open(target: OpenTarget, thread: string | undefined, active: () => boolean) {

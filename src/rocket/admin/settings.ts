@@ -195,6 +195,10 @@ export class Settings implements SettingsApi {
     await this.api.post('settings', { settings: [{ _id: item.id, value }] }, await proof(verification))
   }
 
+  async refreshLogin(verification?: Verification) {
+    await this.api.post('settings.refreshOAuthServices', {}, await proof(verification))
+  }
+
   async analytics() {
     const data = await this.api.get('statistics')
     const result: Counter[] = []

@@ -163,7 +163,15 @@ export class Keychain implements Encryption {
       current = await unwrapSession(record.accepted, identity.privateKey, record.kid).catch(() => undefined)
     }
     if (!current && record.suggested) {
-      current = await unwrapSession(record.suggested, identity.privateKey, record.kid)
+      const suggested = record.suggested
+      try {
+        current = await unwrapSession(suggested, identity.privateKey, record.kid)
+      } catch {
+        if (this.identity !== identity || this.records.get(rid) !== record || record.suggested !== suggested) return false
+        await this.api.post('e2e.rejectSuggestedGroupKey', { rid })
+        record.suggested = ''
+        return false
+      }
       if (this.identity !== identity || this.records.get(rid) !== record) return false
       await this.api.post('e2e.acceptSuggestedGroupKey', { rid })
       record.accepted = record.suggested
@@ -349,6 +357,14 @@ export class Keychain implements Encryption {
     const content = await encryptContent(keys.current, data)
     if (this.keys.get(rid) !== keys) throw needKey()
     return content
+  }
+
+  async edit(message: Message, text: string) {
+    const keys = this.keys.get(message.rid)
+    if (!keys || !message.encrypted || message.system || message.removedFiles || message.author.id !== this.uid) throw needKey()
+    const content = await decryptContent(keys.all, message.ciphertext)
+    if (this.keys.get(message.rid) !== keys) throw needKey()
+    return this.seal(message.rid, { ...content, md: undefined, text: undefined, msg: text })
   }
 
   async read(message: Message): Promise<Message> {

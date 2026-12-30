@@ -56,10 +56,19 @@ export class RoomManagement {
     return room.type === 'd' || allowed && this.allowed('edit-room', room)
   }
 
+  canLeave(room: Room) {
+    return room.type !== 'l' && (room.type === 'd' || !!room.teamMain || this.allowed('leave-' + room.type, room, true))
+  }
+
+  canDiscuss(room: Room, author = this.session.user.id) {
+    return !room.archived && !room.readOnly && !room.parentId && !room.federated && room.type !== 'l' &&
+      this.allowed(author === this.session.user.id ? 'start-discussion' : 'start-discussion-other-user', room, true)
+  }
+
   canInvite(room: Room) {
     if (room.type === 'd' || room.type === 'l' || room.abacLocked || room.archived || !this.session.online) return false
     if (room.federated || room.abac) return false
-    return room.teamMain ? this.allowed('add-team-member', room, true)
+    return room.teamMain ? this.allowed('add-team-member', room, true) || this.allowed('edit-team-member', room)
       : this.allowed('add-user-to-joined-room', room, true) || this.allowed('add-user-to-any-' + room.type + '-room', room)
   }
 

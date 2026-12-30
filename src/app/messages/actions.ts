@@ -102,7 +102,6 @@ export class MessageActions {
     if (this.session.server.readOnly) throw new ClientError('denied', 'errors.workspaceReadOnly')
     if (!this.allowed(message).edit) throw new ClientError('denied')
     if (!text.trim()) throw new ClientError('invalid', 'errors.emptyText')
-    if (message.encrypted && (!message.unlocked || message.attachments.length)) throw new ClientError('denied')
     const share = message.encrypted && !!sharedMentions(text, this.session.server.encryption)
     if (share) await this.events.refreshSettings()
     if (this.session.closedSession || !this.allowed(message).edit) throw new ClientError('denied')

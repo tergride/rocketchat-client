@@ -47,6 +47,15 @@ pub struct Notice {
 }
 
 impl<R: Runtime> Device<R> {
+    pub async fn local_records(&self, request: &str) -> Result<String, &'static str> {
+        self.0
+            .run_mobile_plugin_async::<Entry>("localRecords", json!({ "request": request }))
+            .await
+            .ok()
+            .and_then(|entry| entry.value)
+            .ok_or("storage-unavailable")
+    }
+
     pub async fn read(&self, slot: &str) -> Result<Option<String>, &'static str> {
         self.0
             .run_mobile_plugin_async::<Entry>("read", json!({ "slot": slot }))

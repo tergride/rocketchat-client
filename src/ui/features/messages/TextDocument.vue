@@ -66,13 +66,13 @@ onMounted(async () => {
 .document { padding: var(--space-12) var(--dialog-gutter) var(--dialog-gutter); line-height: 1.65; overflow-wrap: anywhere; user-select: text; }
 .modes { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-12); position: sticky; top: 0;
   margin-top: calc(-1 * var(--space-12)); padding-block: var(--space-12); background: var(--canvas);
-  --field-width: 144px; --field-font: var(--text-small); }
+  --field-width: min(100%, 12em); --field-font: var(--text-small); }
 .modes :deep(.encoding:not(:only-child)) { margin-inline-start: auto; }
 .modes :deep(.choice) { white-space: nowrap; }
 .source { white-space: pre; overflow-x: auto; font-family: var(--font-mono); font-size: var(--text-small); tab-size: 4; }
 .source.wrap { white-space: pre-wrap; }
 @media (max-width: 360px) {
-  .modes { --field-width: 140px; gap: var(--space-6); }
+  .modes { gap: var(--space-6); }
   .modes :deep(.segments) { width: 100%; }
 }
 </style>

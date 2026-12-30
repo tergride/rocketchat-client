@@ -1,3 +1,4 @@
+import { concealSpoilers } from './spoilers'
 import type { LanguagePreference } from '../i18n/catalog'
 import type { MediaKind, ThreadFilter } from './model'
 
@@ -77,6 +78,6 @@ export function notificationText(settings: AccountSettings, room: string, sender
   const label = [...new Set([sender.trim(), room.trim()].filter(Boolean))].join(' · ')
   return {
     title: hidden || !label ? 'Rocket.Chat Client' : label.slice(0, 180),
-    body: !hidden && mode === 'full' && text ? text.slice(0, 240) : fallback,
+    body: !hidden && mode === 'full' && text ? concealSpoilers(text).slice(0, 240) : fallback,
   }
 }

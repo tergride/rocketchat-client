@@ -261,26 +261,3 @@ test('offline search and thread replies use older cached pages without loading t
     await db.close()
   }
 })
-
-test('read events survive stale history, respect the room boundary, thread and timeline mirror', async () => {
-  const { ws } = workspace()
-  const records = [
-    message('a', { unread: true }), message('b', { unread: true, thread: 'x' }),
-    message('c', { unread: true, thread: 'y', mirror: true }), message('d', { unread: true, thread: 'y' }),
-    message('e', { unread: true, time: 1100 }),
-  ]
-  ws.feeds.messages.set('general', records)
-  const flags = () => Object.fromEntries(ws.messages.map(m => [m.id, m.unread]))
-  await ws.feeds.read({ rid: 'other', until: 2000 })
-  expect(ws.messages).toBe(records)
-  await ws.feeds.read({ rid: 'general', until: 1100 })
-  expect(flags()).toEqual({ a: false, b: true, c: false, d: true, e: true })
-  await ws.feeds.read({ rid: 'general', thread: 'x', until: 1200 })
-  await ws.feeds.read({ rid: 'general', thread: 'x', until: 900 })
-  await ws.feeds.apply('general', { updated: [...records, message('f', { unread: true, time: 1100, thread: 'x' })], deleted: [] })
-  expect(flags()).toEqual({ a: false, b: false, c: false, d: true, e: true, f: false })
-  ws.feeds.reset('general')
-  await ws.feeds.apply('general', { updated: [message('a', { unread: true })], deleted: [] })
-  expect(flags()).toEqual({ a: true })
-  ws.stop()
-})

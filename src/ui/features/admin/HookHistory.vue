@@ -13,6 +13,7 @@ import { usePagedResults } from '@/ui/composables/usePagedResults'
 
 const { ws, api, item } = defineProps<{ ws: Workspace; api: HookApi; item: HookSummary }>()
 defineEmits<{ back: [] }>()
+const details = ref<HookRecord>()
 const replay = ref<HookRecord>()
 const clear = ref(false)
 const { items, total, busy, error, load, reset } = usePagedResults(ws, () => item.id, offset => api.history(item.id, offset))
@@ -26,7 +27,14 @@ function cancel() {
   <ConfirmOperation v-if="clear || replay" :ws="ws" :target="item.name" :destructive="clear"
     :title="t(clear ? 'admin.historyClear' : 'admin.replayHook')" :description="clear ? undefined : t('admin.replayHint')"
     :execute="() => clear ? api.clear(item.id) : api.replay(item.id, replay!.id)"
-    @cancel="cancel" @done="cancel(); reset()"/>
+    @cancel="cancel" @done="cancel(); details = undefined; reset()"/>
+  <div v-else-if="details" class="stack">
+    <ActionButton variant="link" @click="details = undefined"><ArrowLeft/>{{ t('common.back') }}</ActionButton>
+    <strong>{{ fullTime(details.time) }} · {{ details.step }} · {{ t(`admin.hook_${details.status}`) }}</strong>
+    <p class="help">{{ t('admin.hookPrivacy') }}</p>
+    <pre>{{ details.details }}</pre>
+    <ActionButton :disabled="!ws.online" @click="replay = details">{{ t('admin.replayHook') }}</ActionButton>
+  </div>
   <div v-else class="stack">
     <div class="toolbar">
       <ActionButton variant="link" @click="$emit('back')"><ArrowLeft/>{{ t('common.back') }}</ActionButton>
@@ -36,7 +44,11 @@ function cancel() {
     <h4>{{ item.name }}</h4>
     <WorkspaceResults :count="items.length" :total="total" :busy="busy" :error="error" @load="load">
       <WorkspaceRow v-for="row in items" :key="row.id" :title="fullTime(row.time)" :subtitle="row.step" :detail="t(`admin.hook_${row.status}`)"
-        :disabled="!ws.online" @select="replay = row"/>
+        @select="details = row"/>
     </WorkspaceResults>
   </div>
 </template>
+
+<style scoped>
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

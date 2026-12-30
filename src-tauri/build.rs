@@ -18,6 +18,7 @@ fn main() {
         "hardware_acceleration",
         "quit_app",
         "session_locked",
+        "device_records",
         "device_status",
         "device_background",
         "device_video_fullscreen",

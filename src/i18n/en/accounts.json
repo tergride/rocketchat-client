@@ -1,4 +1,7 @@
 {
+  "resendVerification": "Resend verification email",
+  "verificationLimit": "You can request a message once a minute.",
+  "verificationRequested": "If this address needs verification, you will receive a link by email.",
   "linkOtp": "If you use two-factor authentication, enter your code now. The link can only be used once.",
   "spentLink": "Two-factor authentication failed. Request a new link and enter your verification code with it.",
   "nameUnavailable": "Couldn’t save the name. Check the spelling or choose a different username.",

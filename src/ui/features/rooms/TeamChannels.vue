@@ -6,13 +6,42 @@ import type { Workspace } from '@/app/sessions/workspace'
 import { problem } from '@/domain/errors'
 import type { Room, RelatedRoom } from '@/domain/model'
 import { linkableChannel, type TeamCandidate, type TeamChannelChange, type TeamLinkReview } from '@/domain/room-settings'
-import { ActionButton, CheckField, DialogFrame, FormActions, Menu, MenuItem, Notice, SearchField, Spinner } from '@/ui/components'
+import { ActionButton, CheckField, DialogFrame, FormActions, Menu, MenuItem, Notice, SearchField, Spinner, TextField } from '@/ui/components'
 import RoomEntry from './RoomEntry.vue'
 
 const { ws, team } = defineProps<{ ws: Workspace; team: Room; items: RelatedRoom[] }>()
 const emit = defineEmits<{ changed: [] }>()
 const request = ref<TeamChannelChange>()
 const selected = ref<RelatedRoom>()
+const locked = ref<RelatedRoom>()
+const code = ref('')
+const joinError = ref('')
+const joining = ref(false)
+
+function cancelJoin() {
+  if (joining.value) return
+  code.value = ''
+  locked.value = undefined
+  joinError.value = ''
+}
+
+async function openChannel(channel: RelatedRoom) {
+  if (joining.value || ws.room?.id !== team.id) return
+  joining.value = true
+  joinError.value = ''
+  try {
+    await ws.openRelated(channel.id, locked.value ? code.value : undefined)
+    code.value = ''
+    locked.value = undefined
+  } catch (e) {
+    const issue = problem(e)
+    if (issue.key === 'rooms.joinCodeError' || locked.value) {
+      if (locked.value) joinError.value = t(issue.key)
+      code.value = ''
+      locked.value = channel
+    } else ws.error(e)
+  } finally { joining.value = false }
+}
 const term = ref('')
 const error = ref('')
 const busy = ref(false)
@@ -119,7 +148,7 @@ async function submit() {
     @click="review({ kind: 'attach', ids: [] })"><Link2 class="sm"/>{{ t('rooms.linkChannels') }}</ActionButton>
   <div v-for="channel in items" :key="channel.id">
     <div class="flex">
-      <RoomEntry class="person grow" :room="channel" :joined="!!ws.findRoom(channel.id)" @click="ws.run(() => ws.openRelated(channel.id))"/>
+      <RoomEntry class="person grow" :room="channel" :joined="!!ws.findRoom(channel.id)" :disabled="joining" @click="openChannel(channel)"/>
       <Menu v-if="ws.online && (can('remove-team-channel') || can('edit-team-channel'))" :label="t('rooms.channelActions', { name: channel.title })">
         <template #trigger><Ellipsis/></template>
         <MenuItem v-if="can('edit-team-channel')" @select="review({ kind: 'default', id: channel.id, auto: !channel.autoJoin }, channel)">
@@ -132,6 +161,13 @@ async function submit() {
     </div>
     <p v-if="channel.autoJoin" class="help">{{ t('rooms.autoJoinOn') }}</p>
   </div>
+  <DialogFrame v-if="locked" :title="locked.title" @close="cancelJoin">
+    <form class="stack" @submit.prevent="openChannel(locked)">
+      <TextField v-model="code" type="password" :label="t('rooms.joinCode')" required autocomplete="off"/>
+      <Notice v-if="joinError" tone="error">{{ joinError }}</Notice>
+      <FormActions submit :busy="joining" :disabled="!code || !ws.online" @cancel="cancelJoin">{{ t('common.join') }}</FormActions>
+    </form>
+  </DialogFrame>
   <DialogFrame v-if="request" :title="label" @close="close">
     <div class="stack">
       <h3>{{ team.title }}{{ selected ? ' · ' + selected.title : '' }}</h3>

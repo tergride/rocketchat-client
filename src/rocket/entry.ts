@@ -42,6 +42,11 @@ export class Access {
     })
   }
 
+  async resendConfirmation(email: string) {
+    if (!this.server.entry?.verify || !email.trim()) throw new ClientError('denied')
+    await this.api.post('users.sendConfirmationEmail', { email: email.trim() })
+  }
+
   async forgot(email: string) {
     if (!this.server.entry?.reset) throw new ClientError('denied')
     await this.api.post('users.forgotPassword', { email: email.trim() })

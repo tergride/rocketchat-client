@@ -6,6 +6,7 @@ import type { Invitation } from '@/domain/admin/rooms'
 import type { Workspace } from '@/app/sessions/workspace'
 import { useWorkspaceTask } from '@/ui/composables/useWorkspaceTask'
 import { ActionButton, Notice, SearchField, Spinner } from '@/ui/components'
+import EmailInvitations from './EmailInvitations.vue'
 import { fullTime } from '@/ui/shared/format'
 import ConfirmOperation from '@/ui/shared/ConfirmOperation.vue'
 
@@ -31,13 +32,15 @@ async function copy(item: Invitation) {
     copied.value = item.id
   } catch { error.value = t('chat.clipboard') }
 }
-onMounted(load)
+const links = computed(() => ws.management.allowed('create-invite-links'))
+onMounted(() => { if (links.value) load() })
 </script>
 
 <template>
-  <ConfirmOperation v-if="pending" :target="room(pending.room)" :ws="ws" :title="t('admin.revoke')"
+  <EmailInvitations v-if="ws.management.allowed('bulk-register-user')" :ws="ws" :api="api"/>
+  <ConfirmOperation v-if="links && pending" :target="room(pending.room)" :ws="ws" :title="t('admin.revoke')"
     :description="t('admin.revokeHint')" destructive :execute="() => api.rooms.revoke(pending!.id)" @cancel="pending = undefined" @done="load"/>
-  <div v-else class="stack">
+  <div v-else-if="links" class="stack">
     <SearchField v-model="query" :label="t('admin.findRoom')" :placeholder="t('admin.findRoom')" :clear-label="t('common.clear')"/>
     <Notice v-if="error" tone="error">{{ error }}</Notice>
     <Spinner v-if="busy"/>

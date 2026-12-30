@@ -4,7 +4,6 @@ import { t } from '../../i18n'
 import type { TextKey } from '../../i18n/catalog'
 import { reactive, watch } from 'vue'
 import { temporaryNotice } from './notifications'
-import { readReceiptsEnabled } from '../../domain/permissions'
 import { RoomActivity } from '../messages/activity'
 import { canWrite } from '../../domain/history'
 import { MessageActions } from '../messages/actions'
@@ -344,7 +343,7 @@ export class Workspace {
         await this.refreshPolicy()
         if (this.closed) return
         if (previous !== this.server.livechat) this.inquiries.connect(this.live ? this.stream : undefined)
-        this.stream?.watch(this.state.current || undefined, readReceiptsEnabled(this.room, this.server))
+        this.stream?.watch(this.state.current || undefined)
         this.outbox.pump()
       } catch (error) { this.error(error, true) }
     }, Math.max(400, this.nextPolicyRefresh - Date.now()))
@@ -400,7 +399,7 @@ export class Workspace {
       this.verified = true
       this.state.connection = this.live ? 'live' : 'polling'
       if (!this.stream) this.stream = this.client.stream(event => this.event(event))
-      this.stream.watch(this.state.current || undefined, readReceiptsEnabled(this.room, this.server))
+      this.stream.watch(this.state.current || undefined)
       void this.announcements.load()
       this.watchPeople()
       this.feeds.background(resumed)
@@ -521,7 +520,7 @@ export class Workspace {
       this.state.current = selected?.id ?? ''
       this.threads.closePanel()
     }
-    this.stream?.watch(this.state.current || undefined, readReceiptsEnabled(this.room, this.server))
+    this.stream?.watch(this.state.current || undefined)
     this.io.saved()
     await this.disk?.saveRooms(this.state.rooms).catch(error => this.error(error))
     if (reopen && this.online && reopen === this.state.current) await this.feeds.refresh(reopen)
@@ -762,11 +761,6 @@ export class Workspace {
           }).catch(e => this.error(e, true))
         }, Math.max(500, this.nextRoomSnapshot - Date.now()))
         break
-      case 'messages-read':
-        if (event.rid === this.state.current && readReceiptsEnabled(this.room, this.server)) {
-          void this.feeds.read(event).catch(e => this.error(e, true))
-        }
-        break
       case 'message':
         this.accept(event.message)
         break
@@ -843,7 +837,7 @@ export class Workspace {
     }
     if (record) this.roomHistory.visit(this.state.current, rid)
     this.state.current = rid
-    this.stream?.watch(rid, readReceiptsEnabled(this.findRoom(rid), this.server))
+    this.stream?.watch(rid)
     this.watchPeople()
     this.io.saved()
     await this.feeds.open(rid, () => request === this.navigation && this.state.current === rid)
@@ -857,11 +851,11 @@ export class Workspace {
     await this.openRoom(rid)
   }
 
-  async openRelated(rid: string) {
+  async openRelated(rid: string, code?: string) {
     const parent = this.state.current
     if (!this.findRoom(rid)) {
       if (!this.online) throw new ClientError('offline')
-      await this.client.join(rid, true)
+      await this.client.join(rid, true, code)
     }
     if (!this.closed && parent === this.state.current) await this.navigate(rid)
   }

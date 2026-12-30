@@ -1,15 +1,8 @@
-import type { Message, User } from './model'
+import type { Message } from './model'
 
-export interface MessageReader {
-  id: string
-  time: number
-  user?: User
-}
-
-export type MessageTask = 'forward' | 'reactions' | 'receipts' | 'report'
+export type MessageTask = 'forward' | 'reactions' | 'report'
 export interface MessageTools {
   report(id: string, description: string): Promise<void>
-  receipts(rid: string, id: string): Promise<MessageReader[]>
   languages(locale: string): Promise<{ value: string; label: string }[]>
   autoTranslate(rid: string, enabled: boolean, target: string): Promise<void>
   translate(rid: string, id: string, target: string): Promise<Message>

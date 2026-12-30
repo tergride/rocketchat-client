@@ -119,7 +119,7 @@ function bindRow(message: Message, component: unknown) {
 }
 function grouped(message: Message, previous?: Message) {
   return previous && previous.author.id === message.author.id && previous.alias === message.alias && previous.private === message.private && !message.system && !previous.system &&
-    message.id !== firstUnread.value && message.time - previous.time < 240000 && sameDay(message.time, previous.time)
+    message.id !== firstUnread.value && message.groupable !== false && message.time - previous.time < (ws.server.groupingSeconds ?? 300) * 1000 && sameDay(message.time, previous.time)
     && !message.pinned && !message.starred && message.thread === previous.thread
 }
 function dateChanged(message: Message, i: number) {

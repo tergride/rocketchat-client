@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { concealSpoilers } from '@/domain/spoilers'
 import { computed, watchEffect } from 'vue'
 import { mapLink } from '@/domain/location'
 import { useClient } from '@/ui/composables/useClient'
@@ -32,7 +33,7 @@ const quotes = computed(() => body.value.quotes.map(quote => {
     rid: live ? live.rid : quote.rid,
     author: live ? live.author.name : quote.author,
     time: live ? live.time : quote.time,
-    excerpt: raw.replace(/^(?:\[ *\]\(https?:\/\/[^\s)]+\)\s*)+/i, '').slice(0, 600).replace(/:[+\w-]{1,96}:/g, asEmoji),
+    excerpt: concealSpoilers(raw).replace(/^(?:\[ *\]\(https?:\/\/[^\s)]+\)\s*)+/i, '').slice(0, 600).replace(/:[+\w-]{1,96}:/g, asEmoji),
   }
 }))
 

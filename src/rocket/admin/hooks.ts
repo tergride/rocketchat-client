@@ -4,6 +4,35 @@ import { number, object, required, string, strings, time, type Json } from '../j
 import type { Transport } from '../transport'
 import { page, pageSize } from './common'
 
+// Responses may contain credentials, request headers and private messages. Keep only diagnostic values.
+export function hookDetails(row: Json) {
+  let response = row.httpResult
+  for (let i = 0; i < 2 && typeof response === 'string' && response.length <= 65536; i++) {
+    try { response = JSON.parse(response) } catch { break }
+  }
+  const metrics = (source: unknown) => {
+    const data = object(source)
+    const details: Json = {}
+    for (const key of ['status', 'statusCode', 'code', 'ok', 'success', 'error', 'method']) {
+      const value = data[key]
+      if (typeof value === 'boolean' || typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599 ||
+          typeof value === 'string' && /^(?:[1-5]\d\d|GET|POST|PUT|PATCH|DELETE|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ERR_BAD_REQUEST|ERR_BAD_RESPONSE|ok|error|failed|success)$/i.test(value)) details[key] = value
+    }
+    return Object.keys(details).length ? details : '•••'
+  }
+  const count = (data: unknown) => Array.isArray(data) ? data.length : undefined
+  return JSON.stringify({
+    event: hookEvents.find(event => event === row.event),
+    ranPrepareScript: row.ranPrepareScript === true,
+    prepareSentMessage: count(row.prepareSentMessage),
+    httpCall: row.httpCallData ? metrics(row.httpCallData) : undefined,
+    httpResult: response == null ? undefined : metrics(response),
+    httpError: row.httpError ? metrics(row.httpError) : undefined,
+    error: row.error ? metrics(row.error) : undefined,
+    processSentMessage: count(row.processSentMessage), finished: row.finished === true,
+  }, null, 2)
+}
+
 function summary(row: Json): HookSummary {
   const type = row.type
   if (type !== 'webhook-incoming' && type !== 'webhook-outgoing') throw new ClientError('invalid')
@@ -63,7 +92,7 @@ export class Hooks implements HookApi {
   async history(id: string, offset: number) {
     const data = await this.api.get('integrations.history', { id, offset, count: pageSize })
     return page<HookRecord>(data, 'history', row => ({
-      id: required(row._id), time: time(row._createdAt), step: string(row.step),
+      id: required(row._id), time: time(row._createdAt), step: /^[a-z-]{1,60}$/.test(string(row.step)) ? string(row.step) : '', details: hookDetails(row),
       status: row.error || row.httpError ? 'failed' : row.finished ? 'complete' : 'pending',
     }))
   }

@@ -1,4 +1,6 @@
 {
+  "serverDefault": "Server default",
+  "activeDelivery": "While connected, Android receives desktop notifications. Push settings are stored separately on the server.",
   "askOnHide": "Ask before hiding a chat",
   "webFlags": "Web client previews",
   "webFlagsHint": "These settings affect the Rocket.Chat web client. Drafts in this app always stay on this device.",

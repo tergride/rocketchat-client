@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
-import { Copy, ExternalLink, Mail, Unplug } from '@lucide/vue'
+import { ExternalLink } from '@lucide/vue'
 import { t } from '@/i18n'
 import type { Workspace } from '@/app/sessions/workspace'
 import type { OnlineRegistration, Organization, Registration, SetupApi } from '@/domain/admin/setup'
-import { ActionButton, CheckField, ChoiceGroup, FormActions, Notice, TextField } from '@/ui/components'
+import { ActionButton, CheckField, FormActions, Notice } from '@/ui/components'
 import VerificationField from '@/ui/shared/VerificationField.vue'
 import { useClient } from '@/ui/composables/useClient'
 import { useChallenge } from '@/ui/composables/useChallenge'
@@ -18,28 +18,17 @@ const { code, method, ready } = challenge
 const task = useWorkspaceTask(ws)
 const busy = computed(() => challenge.busy.value || task.busy.value)
 const error = computed(() => challenge.error.value || task.error.value)
-const mode = ref('online')
 const accepted = ref(false)
 const marketing = ref(false)
 const approved = ref(false)
-const offline = ref(false)
-const token = ref('')
 const intent = shallowRef<OnlineRegistration>()
 const expired = ref(false)
-const mayRegister = computed(() => ws.management.allowed('manage-cloud') && ws.management.allowed('register-on-cloud'))
-const options = computed(() => [
-  { id: 'online', label: t('organization.online'), icon: Mail, disabled: busy.value },
-  { id: 'offline', label: t('organization.offline'), icon: Unplug, disabled: busy.value || !mayRegister.value },
-])
-const enabled = computed(() => ws.online && ws.server.setup === 'in_progress' && ws.management.allowed('manage-cloud') &&
-  (mode.value === 'online' || mayRegister.value))
+const enabled = computed(() => ws.online && ws.server.setup === 'in_progress' && ws.management.allowed('manage-cloud'))
 let timer: ReturnType<typeof setTimeout> | undefined
 let registration: Registration | undefined
-let workspaceCode = ''
 
 function clear() {
   clearTimeout(timer)
-  workspaceCode = token.value = ''
   registration = undefined
   intent.value = undefined
 }
@@ -80,13 +69,6 @@ function poll() {
 
 async function start(resend = false) {
   if (!registration || !enabled.value || !approved.value || !accepted.value || !task.current()) return
-  if (mode.value === 'offline') {
-    const key = await registration.offline()
-    if (!task.current()) return
-    workspaceCode = key
-    offline.value = true
-    return
-  }
   clearTimeout(timer)
   const result = await registration.online(resend)
   if (task.current()) {
@@ -106,22 +88,6 @@ function consent() {
   })
 }
 
-async function copy() {
-  if (!offline.value || !workspaceCode || !task.current()) return
-  try { await navigator.clipboard.writeText(workspaceCode); app.notice('chat.copiedText') }
-  catch { app.notice('chat.clipboard') }
-}
-
-function finishOffline() {
-  if (!enabled.value || !offline.value || !registration || !task.current() || !token.value.trim()) return
-  const response = token.value
-  token.value = ''
-  const session = registration
-  void task.run(async () => {
-    await session.applyOffline(response)
-    if (task.current()) registered()
-  })
-}
 </script>
 
 <template>
@@ -138,18 +104,9 @@ function finishOffline() {
         <ActionButton v-if="error && !expired" :disabled="busy || !enabled" @click="poll">{{ t('common.retry') }}</ActionButton>
       </div>
     </template>
-    <form v-else-if="offline" class="stack" @submit.prevent="finishOffline">
-      <p>{{ t('organization.instructions') }}</p>
-      <Notice tone="warning">{{ t('organization.sensitive') }}</Notice>
-      <ActionButton @click="copy"><Copy/>{{ t('organization.copyCode') }}</ActionButton>
-      <TextField v-model="token" :label="t('organization.offlineToken')" type="password" autocomplete="off" spellcheck="false"
-        :disabled="busy" required maxlength="4194304"/>
-      <FormActions submit :busy="busy" :disabled="!enabled || !token.trim()" @cancel="emit('back')">{{ t('organization.apply') }}</FormActions>
-    </form>
     <form v-else class="stack" @submit.prevent="consent">
-      <ChoiceGroup v-model="mode" :options="options" :label="t('organization.mode')" @update:model-value="approved = false"/>
       <strong><bdi>{{ details.name }}</bdi> · <bdi>{{ details.email }}</bdi></strong>
-      <Notice>{{ t(mode === 'online' ? 'organization.onlineData' : 'organization.offlineData') }}</Notice>
+      <Notice>{{ t('organization.onlineData') }}</Notice>
       <p class="help">{{ t('organization.data') }}</p>
       <div class="flex wrap">
         <ActionButton variant="link" @click="app.attempt(() => app.follow(ws, 'https://rocket.chat/terms'))">
@@ -161,10 +118,10 @@ function finishOffline() {
       </div>
       <CheckField v-model="accepted" :disabled="busy" required>{{ t('organization.accept') }}</CheckField>
       <CheckField v-model="marketing" :disabled="busy">{{ t('organization.marketing') }}</CheckField>
-      <CheckField v-model="approved" :disabled="busy" required>{{ t(mode === 'online' ? 'organization.transfer' : 'organization.generate') }}</CheckField>
+      <CheckField v-model="approved" :disabled="busy" required>{{ t('organization.transfer') }}</CheckField>
       <VerificationField v-if="method" :ws="ws" :method="method" v-model="code"/>
       <FormActions submit :busy="busy" :disabled="!enabled || !ready || !accepted || !approved" @cancel="emit('back')">
-        {{ t(mode === 'online' ? 'organization.send' : 'organization.prepare') }}
+        {{ t('organization.send') }}
       </FormActions>
     </form>
     <Notice v-if="error" tone="error">{{ error }}</Notice>

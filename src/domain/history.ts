@@ -1,3 +1,4 @@
+import { concealSpoilers } from './spoilers'
 import { localSearch, parseSearch } from './search'
 import type { Changes, Message, Room, Server, ThreadPreference } from './model'
 
@@ -48,7 +49,7 @@ export function roomPreview(message?: Message, hidden = false): RoomPreview {
   result.lastAuthor = message.author.name
   result.lastAuthorId = message.author.id
   if (message.location) return { ...result, lastText: { key: 'chat.location' } }
-  const body = message.text.replace(/^(?:\[ *\]\(https?:\/\/[^\s)]*\?msg=[^\s)]+\)\s*)+/i, '')
+  const body = concealSpoilers(message.text).replace(/^(?:\[ *\]\(https?:\/\/[^\s)]*\?msg=[^\s)]+\)\s*)+/i, '')
   const text = body || message.attachments[0]?.name
   result.lastIsText = !!body
   if (!text && (message.quotes?.length || message.text.startsWith('[ ]('))) result.lastText = { key: 'common.quote' }

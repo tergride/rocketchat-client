@@ -1,22 +1,7 @@
 import type { OnlineRegistration, Registration } from '../../domain/admin/setup'
-import { decode64 } from '../../domain/base64'
 import { ClientError } from '../../domain/errors'
-import { number, object, required, string } from '../json'
+import { number, object, required } from '../json'
 import type { Transport } from '../transport'
-
-function offlineToken(input: string) {
-  const token = input.trim()
-  const invalid = () => new ClientError('invalid', 'organization.badRegistration')
-  if (!token || token.length > 4 * 1024 * 1024) throw invalid()
-  // The server starts saving credentials before applying the license. Reject incomplete pastes first.
-  try {
-    const data = object(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(decode64(token))))
-    const keys = ['workspaceId', 'client_name', 'client_id', 'client_secret', 'publicKey', 'registration_client_uri']
-    for (const key of keys) if (!string(data[key]).trim()) throw invalid()
-    if (!Number.isSafeInteger(data.client_secret_expires_at) || !string(object(data.licenseData).license)) throw invalid()
-    return token
-  } catch { throw invalid() }
-}
 
 export function registration(api: Transport, email: string, ensureCurrent: () => Promise<void>): Registration {
   async function online(resend: boolean): Promise<OnlineRegistration> {
@@ -41,18 +26,5 @@ export function registration(api: Transport, email: string, ensureCurrent: () =>
     }
   }
 
-  return {
-    online,
-    async offline() {
-      await ensureCurrent()
-      const key = required((await api.get('cloud.workspaceRegisterData')).registerData)
-      if (key.length > 4 * 1024 * 1024 || !/^[a-zA-Z0-9+/]+=*$/.test(key)) throw new ClientError('invalid')
-      return key
-    },
-    async applyOffline(input) {
-      const cloudBlob = offlineToken(input)
-      await ensureCurrent()
-      await api.post('cloud.manualRegister', { cloudBlob })
-    },
-  }
+  return { online }
 }

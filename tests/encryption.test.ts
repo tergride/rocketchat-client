@@ -48,6 +48,7 @@ function network(loseKeyResponse = false) {
           for (const entry of keys.general) suggested.set(entry._id, entry.key)
           break
         }
+        case 'e2e.rejectSuggestedGroupKey': suggested.delete(uid); break
         case 'e2e.acceptSuggestedGroupKey': wrapped.set(uid, suggested.get(uid)!); suggested.delete(uid); break
         case 'e2e.requestSubscriptionKeys': break
         default: throw Error('unexpected POST')
@@ -84,6 +85,11 @@ describe('Rocket.Chat encryption interoperability', () => {
     const all = decodeMessage({ ...original, attachments: [{ type: 'removed-file' }] }, 'alice')
     expect((await device.read(first)).attachments.map(f => f.id)).toEqual(['second'])
     expect((await device.read(all)).attachments).toEqual([])
+    await expect(device.edit(first, 'changed')).rejects.toThrow()
+    const edited = await device.edit(decodeMessage(original, 'alice'), 'changed')
+    const result = await device.read(decodeMessage({ ...original, content: edited }, 'alice'))
+    expect(result.text).toBe('changed')
+    expect(result.attachments.map(f => f.id)).toEqual(['first', 'second'])
   })
 
   it('shares a group key, opens a second device, rotates the password and forgets keys on lock', async () => {
@@ -96,6 +102,9 @@ describe('Rocket.Chat encryption interoperability', () => {
     expect(await server.refresh(first, 'alice')).toBe('waiting')
     expect(await first.prepare('general', true)).toBe(true)
     expect(await server.refresh(first, 'alice')).toBe('ready')
+    server.suggested.set('bob', 'invalid-key')
+    expect(await server.refresh(second, 'bob')).toBe('waiting')
+    expect(server.suggested.has('bob')).toBe(false)
     expect(await first.share('general')).toBe(1)
     expect(await server.refresh(second, 'bob')).toBe('ready')
     expect(server.suggested.size).toBe(0)

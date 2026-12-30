@@ -6,7 +6,7 @@ An independent Rocket.Chat client for Windows, Linux, macOS, and Android, built 
 The app has its own interface and connects through the Rocket.Chat API.
 
 We support only [Tergride’s Rocket.Chat FOSS](https://github.com/tergride/rocketchat-foss).
-The current client has been tested with server version `9.1.0-r24`.
+The current client has been tested with server version `9.1.0-r25`.
 You can connect multiple accounts across separate installations of this build.
 
 [Get started](#get-started) · [Sign in and choose a language](#sign-in-and-choose-a-language) · [Workspace services](#workspace-services) · [End-to-end encryption](#end-to-end-encryption) · [Build and test](#build-and-test) · [Android](#android) · [License](#license)

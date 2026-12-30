@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { Headset, Inbox, RefreshCw } from '@lucide/vue'
-import type { Conversation, Scope, SupportApi } from '@/domain/support/service'
+import type { Conversation, ConversationOptions, Scope, SupportApi } from '@/domain/support/service'
 import type { Workspace } from '@/app/sessions/workspace'
 import { t } from '@/i18n'
 import { ActionButton, ChoiceGroup, IconButton, Notice, SearchField, Spinner, SwitchField } from '@/ui/components'
@@ -13,6 +13,7 @@ import WorkspaceRow from '@/ui/shared/WorkspaceRow.vue'
 import type { Department } from '@/domain/support/staff'
 import DepartmentFilter from './DepartmentFilter.vue'
 import RemoveClosed from './RemoveClosed.vue'
+import ConversationFilters from './ConversationFilters.vue'
 import ConversationCard from './ConversationCard.vue'
 
 const { ws, api, scope, agent, rid } = defineProps<{ ws: Workspace; api: SupportApi; scope: Scope; agent: boolean; rid: string }>()
@@ -25,7 +26,10 @@ const { run, current, busy, error } = useWorkspaceTask(ws)
 const department = shallowRef<Department>()
 const clearing = ref(false)
 const removed = ref<number>()
+const options = ref<ConversationOptions>({})
+const expanded = ref(false)
 const filter = computed(() => ({
+  ...options.value,
   scope, supervise: ws.management.allowed('view-livechat-manager'),
   closed: mode.value === 'closed', query: query.value, department: department.value?.id ?? '',
 }))
@@ -63,7 +67,7 @@ onMounted(() => {
   <RemoveClosed v-else-if="clearing && canClear" :ws="ws" :api="api" :initial="department" @cancel="clearing = false"
     @removed="removed = $event; clearing = false; list.reset()"/>
   <Spinner v-else-if="rid && busy"/>
-  <div v-else class="stack">
+  <div v-show="!selected && !clearing && !(rid && busy)" class="stack">
     <div class="toolbar">
       <div v-if="scope === 'queue'" class="flex">
         <template v-if="agent">
@@ -81,6 +85,9 @@ onMounted(() => {
     <Notice v-if="error" tone="error">{{ error }}</Notice>
     <SearchField v-if="scope !== 'queue'" v-model="query" :label="t('support.search')" :placeholder="t('support.search')" :clear-label="t('common.clear')"/>
     <p v-else-if="agent" class="help">{{ t('support.manual') }}</p>
+    <ActionButton v-if="scope !== 'queue'" :aria-expanded="expanded" @click="expanded = !expanded">{{ t('support.roomFilters') }}</ActionButton>
+    <ConversationFilters v-if="scope !== 'queue' && (expanded || Object.keys(options).length)" v-show="expanded"
+      v-model="options" :ws="ws" :api="api" :closed="mode === 'closed'" :all="scope === 'all'"/>
     <DepartmentFilter v-if="ws.management.allowed('view-livechat-departments')" v-model="department" :ws="ws" :api="api"/>
     <Notice v-if="removed !== undefined" role="status">{{ t('support.clearCount', { count: removed }) }}</Notice>
     <WorkspaceResults :count="list.items.value.length" :total="list.total.value" :busy="list.busy.value" :error="list.error.value" @load="list.load">

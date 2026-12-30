@@ -185,8 +185,9 @@ export async function testNotification(ws: Workspace) {
 export async function notify(ws: Workspace, event: Extract<StreamEvent, { kind: 'notification' }>) {
   const allowed = () => {
     const room = ws.findRoom(event.rid)
-    const channel = android ? room?.notifications?.mobile : room?.notifications?.desktop
-    const fallback = android ? ws.account.preferences.pushNotifications : ws.account.preferences.desktopNotifications
+    // Active sessions, including Android, receive the desktop DDP stream.
+    const channel = room?.notifications?.desktop
+    const fallback = ws.account.preferences.desktopNotifications
     const level = channel && channel !== 'default' ? channel : fallback
     return !ws.closedSession && ws.settings.notifications && ws.user.status !== 'busy' && room?.muted === false && level !== 'nothing'
   }

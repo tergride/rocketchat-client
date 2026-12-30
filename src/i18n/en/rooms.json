@@ -1,4 +1,11 @@
 {
+  "sortLogin": "Username",
+  "sortName": "Name",
+  "sortMembers": "Member count",
+  "sortActivity": "Last message",
+  "sortBy": "Sort by",
+  "asc": "Ascending",
+  "desc": "Descending",
   "you": "You",
   "backToSource": "Return to “{name}”",
   "reopenParent": "Show and open hidden chat “{name}”",

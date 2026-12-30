@@ -108,6 +108,8 @@ pub fn run() {
         uploads::upload_end,
         vault::vault_read,
         vault::vault_write,
+        #[cfg(target_os = "android")]
+        device::device_records,
         #[cfg(desktop)]
         sign_in::open_login_window,
         #[cfg(desktop)]

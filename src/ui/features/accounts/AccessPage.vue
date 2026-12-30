@@ -14,7 +14,7 @@ import GuestReader from './GuestReader.vue'
 
 const { server, page, token } = defineProps<{
   server: Server
-  page: 'register' | 'forgot' | 'reset-password' | 'verify-email' | 'guest'
+  page: 'register' | 'forgot' | 'resend' | 'reset-password' | 'verify-email' | 'guest'
   token?: string
 }>()
 const emit = defineEmits<{ back: [notice?: TextKey, username?: string] }>()
@@ -28,7 +28,7 @@ const ready = ref(page !== 'register' || first)
 const busy = ref(false)
 const error = ref('')
 const title = computed(() => t(({
-  register: first ? 'accounts.firstAdmin' : 'accounts.signup', forgot: 'accounts.recover', 'reset-password': 'accounts.newPassword',
+  register: first ? 'accounts.firstAdmin' : 'accounts.signup', resend: 'accounts.resendVerification', forgot: 'accounts.recover', 'reset-password': 'accounts.newPassword',
   'verify-email': 'accounts.confirmEmail', guest: 'accounts.readGuest',
 } as const)[page]))
 const confirm = computed(() => first || page === 'reset-password' || server.entry?.confirmPassword)
@@ -50,6 +50,9 @@ async function submit() {
     if (page === 'forgot') {
       await api.forgot(form.email)
       emit('back', 'accounts.checkMailbox')
+    } else if (page === 'resend') {
+      await api.resendConfirmation(form.email)
+      emit('back', 'accounts.verificationRequested')
     } else if (page === 'verify-email' && token) {
       await api.verify(token)
       emit('back', 'accounts.emailConfirmed')
@@ -86,7 +89,7 @@ async function submit() {
         <TextField v-model="form.name" :label="t('accounts.displayName')" autocomplete="name" :required="first || server.entry?.requireName" :disabled="busy"/>
         <TextField v-model="form.username" :label="t('accounts.handle')" autocomplete="username" autocapitalize="off" spellcheck="false" required :disabled="busy"/>
       </template>
-      <TextField v-if="page === 'forgot' || page === 'register'" v-model="form.email" :label="t('accounts.email')" type="email" autocomplete="email" required :disabled="busy"/>
+      <TextField v-if="page === 'forgot' || page === 'resend' || page === 'register'" v-model="form.email" :label="t('accounts.email')" type="email" autocomplete="email" required :disabled="busy"/>
       <template v-if="page === 'register' || page === 'reset-password'">
         <TextField v-model="form.password" :label="t('accounts.newPassword')" type="password" autocomplete="new-password" required :disabled="busy"/>
         <PasswordHints :rules="server.accountRules?.password" :value="form.password"/>
@@ -98,6 +101,7 @@ async function submit() {
         <Notice v-if="server.entry?.approval">{{ t('accounts.approval') }}</Notice>
       </template>
       <p class="help" v-if="page === 'forgot'">{{ t('accounts.recoveryHelp') }}</p>
+      <p class="help" v-if="page === 'resend'">{{ t('accounts.verificationLimit') }}</p>
       <p v-if="page === 'verify-email'">{{ t('accounts.confirmHelp') }}</p>
       <ActionButton variant="primary" type="submit" :disabled="busy" large>
         <Spinner v-if="busy"/>{{ page === 'forgot' ? t('accounts.mailLink') : page === 'reset-password' ? t('accounts.saveAndLogin') : title }}

@@ -3,7 +3,7 @@ import { ClientError } from '../../domain/errors'
 import type { MemberFilter } from '../../domain/members'
 import { hasUnread, canMarkRead } from '../../domain/room-list'
 import { shallowReactive } from 'vue'
-import type { Client, DirectoryScope, FileFilter, RelatedKind, Room, RoomCreation } from '../../domain/model'
+import type { Client, DirectoryScope, DirectorySort, FileFilter, RelatedKind, Room, RoomCreation } from '../../domain/model'
 import type { Workspace } from '../sessions/workspace'
 
 type Rooms = Pick<Client, 'find' | 'join' | 'direct' | 'invite' | 'create' | 'leave' | 'members' | 'files' | 'related' | 'mute' | 'favorite' | 'read' | 'hideRoom' | 'serverTime'>
@@ -85,7 +85,7 @@ export class RoomActions {
     await this.session.disk?.saveRooms(this.session.state.rooms)
   }
 
-  find(query: string, scope?: DirectoryScope, offset?: number) { return this.api.find(query.trim(), scope, offset) }
+  find(query: string, scope?: DirectoryScope, offset?: number, sort?: DirectorySort) { return this.api.find(query.trim(), scope, offset, sort) }
   create(request: RoomCreation) { return this.api.create(request) }
   members(room: Room, offset: number, options?: MemberFilter) { return this.api.members(room, offset, options) }
   files(room: Room, offset: number, query?: string, group?: FileFilter) { return this.api.files(room, offset, query, group) }
@@ -109,7 +109,7 @@ export class RoomActions {
     const selected = channels.length ? await this.session.management.checkedChannels(room, this.session.user.id, channels) : []
     const current = this.session.room
     if (!current || this.session.closedSession || current.id !== room.id || current.teamId !== room.teamId ||
-      current.teamMain !== room.teamMain || !this.session.online) throw new ClientError('denied')
+      current.teamMain !== room.teamMain || !this.session.management.canLeave(current) || !this.session.online) throw new ClientError('denied')
     try {
       await this.api.leave(current, selected)
     } finally {

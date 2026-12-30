@@ -79,13 +79,13 @@ export async function nativeAsset(call: Call, limit: number, load?: AssetLoad) {
 
 export type ResourceFields = { _id?: string; name: string; aliases?: string }
 
-export async function nativeUpload(call: Call, file: Blob, name: string, progress: (percent: number) => void, signal: AbortSignal, content?: string, fields?: ResourceFields) {
+export async function nativeUpload(call: Call, file: Blob, name: string, progress: (percent: number) => void, signal: AbortSignal, content?: string, fields?: ResourceFields, avatarUserId?: string) {
   const id = crypto.randomUUID()
   const mime = file.type || 'application/octet-stream'
   const finish = (cancel: boolean) => invoke<Reply>('upload_end', { id, cancel })
   const cancel = () => { void finish(true).catch(() => undefined) }
   signal.throwIfAborted()
-  await invoke('upload_start', { id, call, file: { name, mime, size: file.size, content, fields } })
+  await invoke('upload_start', { id, call, file: { name, mime, size: file.size, content, fields, avatarUserId } })
   signal.addEventListener('abort', cancel, { once: true })
   try {
     const chunkSize = (android ? 192 : 512) * 1024

@@ -1,7 +1,7 @@
-import { shallowReactive, shallowRef } from 'vue'
+import { shallowReactive } from 'vue'
 import { QuotePreviews } from './quote-previews'
 import { inTimeline, reconcile, roomPreview, syncOrder } from '../../domain/history'
-import type { Changes, Client, HistoryQuery, HistoryRange, Message, ReadProgress, Room } from '../../domain/model'
+import type { Changes, Client, HistoryQuery, HistoryRange, Message, Room } from '../../domain/model'
 import type { AccountStorage, HistoryKey, ReadingPosition, RoomSync } from '../../storage/database'
 import { ClientError, problem } from '../../domain/errors'
 
@@ -19,8 +19,6 @@ interface FeedOptions {
 }
 
 export class Feeds {
-  readonly lastRead = shallowRef<ReadProgress>()
-  private readonly readUntil = new Map<string, Map<string, number>>()
   private readonly temporary = shallowReactive(new Map<string, Message[]>())
   readonly messages = shallowReactive(new Map<string, Message[]>())
   readonly sync = shallowReactive(new Map<string, RoomSync>())
@@ -79,34 +77,6 @@ export class Feeds {
 
   get(rid: string) { return this.messages.get(rid) ?? [] }
 
-  private withReceipt(message: Message) {
-    if (!message.unread) return message
-    const limits = this.readUntil.get(message.rid)
-    const main = inTimeline(message) && (limits?.get('') ?? 0) > message.time
-    const reply = message.thread && (limits?.get(message.thread) ?? 0) > message.time
-    return main || reply ? { ...message, unread: false } : message
-  }
-
-  async read(event: ReadProgress) {
-    const { rid, thread, until } = event
-    if (!this.allowed(rid, this.generation.get(rid) ?? 0)) return
-    this.lastRead.value = event
-    const limits = this.readUntil.get(rid) ?? new Map<string, number>()
-    const key = thread ?? ''
-    if ((limits.get(key) ?? 0) >= until) return
-    limits.set(key, until)
-    this.readUntil.set(rid, limits)
-    const changed: Message[] = []
-    const result = this.get(rid).map(message => {
-      const next = this.withReceipt(message)
-      if (next !== message) changed.push(next)
-      return next
-    })
-    if (!changed.length) return
-    this.messages.set(rid, result)
-    await this.persist(rid, changed, [])
-  }
-
   timeline(rid: string) {
     const messages = this.get(rid)
     const extras = this.temporary.get(rid)
@@ -160,7 +130,7 @@ export class Feeds {
   private mergePage(rid: string, messages: Message[]) {
     const deleted = [...this.tombstones.get(rid) ?? []]
     const feed = reconcile(messages, { updated: this.get(rid), deleted }, rid)
-    this.messages.set(rid, this.readUntil.has(rid) ? feed.map(m => this.withReceipt(m)) : feed)
+    this.messages.set(rid, feed)
   }
 
   // Searches and offline collections must cover the whole cache without retaining unrelated rows.
@@ -317,7 +287,6 @@ export class Feeds {
     const old = new Map(previous.map(m => [m.id, m]))
     const keysReady = this.io.rooms().find(room => room.id === rid)?.keyState === 'ready'
     const updated = changes.updated.filter(m => (!m.unlocked || keysReady) && !blocked.has(m.id) && m.rid === rid && (!old.has(m.id) || old.get(m.id)!.updated <= m.updated))
-      .map(m => this.withReceipt(m))
     const result = updated.length || changes.deleted.length ? reconcile(previous, { updated, deleted: changes.deleted }, rid) : previous
     const last = previous.findLast(m => this.includes(m))
     this.messages.set(rid, result)
@@ -536,14 +505,11 @@ export class Feeds {
     this.sync.delete(rid)
     this.stale.delete(rid)
     this.tombstones.delete(rid)
-    this.readUntil.delete(rid)
   }
 
   clear() {
     this.quotes.clear()
     this.temporary.clear()
-    this.readUntil.clear()
-    this.lastRead.value = undefined
     this.cycle++
     clearTimeout(this.timer)
     this.processing = false

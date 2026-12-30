@@ -4,7 +4,7 @@ import { ArrowLeft, UserPlus } from '@lucide/vue'
 import type { Workspace } from '@/app/sessions/workspace'
 import type { AdminUser, Administration, UserAction, UserFilter } from '@/domain/admin/console'
 import { t } from '@/i18n'
-import { ActionButton, Notice, SearchField, SelectField, Spinner } from '@/ui/components'
+import { ActionButton, FilePicker, Notice, SearchField, SelectField, Spinner } from '@/ui/components'
 import { fullTime, roleLabel } from '@/ui/shared/format'
 import { usePagedResults } from '@/ui/composables/usePagedResults'
 import { useWorkspaceTask } from '@/ui/composables/useWorkspaceTask'
@@ -25,7 +25,16 @@ const filter = ref<UserFilter>('all')
 const filterOptions = computed(() => (['all', 'active', 'pending', 'deactivated'] as const).map(value => ({ value, label: t(`admin.${value}`) })))
 const selected = shallowRef<AdminUser>()
 const editing = ref(false)
+const picker = ref<InstanceType<typeof FilePicker>>()
+const photo = shallowRef<File>()
 const action = ref<UserAction>()
+const canSetPhoto = computed(() => writable.value && !!selected.value && !selected.value.federated && allowed('edit-other-user-avatar'))
+async function uploadPhoto() {
+  const user = selected.value
+  if (!user || !canSetPhoto.value || !photo.value) return
+  await api.setAvatar(user.id, photo.value)
+  ws.account.refreshAvatar(user.username, '')
+}
 const saved = ref(false)
 const task = useWorkspaceTask(ws)
 const { items, total, busy, error, load, reset } = usePagedResults(ws, () => [query.value, filter.value, role.value],
@@ -83,6 +92,7 @@ async function open(user: AdminUser) {
 function done() {
   selected.value = action.value = undefined
   editing.value = false
+  photo.value = undefined
   saved.value = true
   reset()
 }
@@ -90,6 +100,8 @@ function done() {
 
 <template>
   <UserEditor v-if="editing" :ws="ws" :api="api" :user="selected" :mail="mail" @cancel="editing = false" @saved="done"/>
+  <ConfirmOperation v-else-if="selected && photo && canSetPhoto" :ws="ws" :title="t('accounts.changeAvatar')"
+    :target="selected.username" :description="photo.name" :execute="uploadPhoto" @cancel="photo = undefined" @done="done"/>
   <ConfirmOperation v-else-if="selected && action" :ws="ws" :title="t(`admin.${action}`)" :target="selected.username || selected.id"
     :destructive="!['activate', 'welcome'].includes(action)" :type-name="['delete', 'resetE2EKey', 'resetTOTP'].includes(action)"
     :description="description" :execute="proof => api.act(selected!, action!, proof)" @cancel="action = undefined" @done="done"/>
@@ -105,6 +117,10 @@ function done() {
     <Notice v-if="selected.federated">{{ t('admin.federatedUser') }}</Notice>
     <div v-if="writable" class="split separator">
       <ActionButton v-if="allowed('edit-other-user-info') || allowed('edit-other-user-password')" :disabled="selected.federated" variant="primary" @click="editing = true">{{ t('admin.edit') }}</ActionButton>
+      <template v-if="canSetPhoto">
+        <FilePicker ref="picker" accept="image/png,image/jpeg,image/gif,image/webp" @pick="photo = $event[0]"/>
+        <ActionButton @click="picker?.open()">{{ t('accounts.changeAvatar') }}</ActionButton>
+      </template>
       <ActionButton v-for="id in actions" :key="id" :variant="id === 'delete' ? 'danger' : undefined" @click="action = id">{{ t(`admin.${id}`) }}</ActionButton>
     </div>
     <Notice v-else-if="selected.id === ws.user.id">{{ t('admin.self') }}</Notice>

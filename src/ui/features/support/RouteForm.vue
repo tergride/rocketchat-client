@@ -16,7 +16,7 @@ const selected = shallowRef<Destination>()
 const comment = ref('')
 const department = computed(() => mode.value === 'department')
 const { items, total, busy: pending, load, error } = usePagedResults(ws, () => [query.value, mode.value],
-  offset => api.destinations(department.value, query.value, offset))
+  offset => api.destinations(department.value, query.value, offset, !room.inquiry))
 watch([mode, query], () => { selected.value = undefined })
 function route() {
   const id = selected.value?.id
@@ -32,7 +32,7 @@ function route() {
   <WorkspaceResults v-if="!selected" :count="items.length" :total="total" :busy="pending" :error="error" @load="load">
     <WorkspaceRow v-for="row in items" :key="row.id" :title="row.name" :subtitle="row.username"
       :detail="department ? '' : t(row.available ? 'support.receiving' : 'support.away')"
-      :disabled="department ? row.id === room.department : row.id === room.agent" @select="selected = row"/>
+      :disabled="department ? row.id === room.department : row.id === room.agent || (!room.inquiry && !row.available)" @select="selected = row"/>
   </WorkspaceResults>
   <template v-else>
     <WorkspaceRow :title="selected.name" :subtitle="t('support.change')" @select="selected = undefined"/>

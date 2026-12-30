@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { concealSpoilers } from '@/domain/spoilers'
 import { t } from '@/i18n'
 import { ActionButton, ChoiceGroup, IconButton, Notice, SearchField, SelectField, Spinner } from '@/ui/components'
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch } from 'vue'
@@ -94,11 +95,11 @@ const items = computed(() => {
   const values = new Map(ws.messages.map(m => [m.id, m]))
   return ids.value.flatMap(id => values.get(id) ?? []).filter(m =>
     panel === 'pinned' ? m.pinned : panel === 'starred' ? m.starred :
-      panel !== 'threads' || !query.value || match(m.text))
+      panel !== 'threads' || (filter.value !== 'following' || m.following) && (!query.value || match(m.text)))
 })
 function excerpt(message: Message) {
   const pattern = highlight.value
-  const body = message.encrypted && !message.unlocked ? '' : message.text
+  const body = message.encrypted && !message.unlocked ? '' : concealSpoilers(message.text)
   const at = pattern ? body.toLocaleLowerCase().indexOf(pattern.toLocaleLowerCase()) : -1
   if (at < 0) return message.encrypted && message.unlocked && body ? body.slice(0, 180) : previewLabel(preview(message))
   const start = Math.max(0, at - 60)

@@ -13,6 +13,16 @@ const rules: MessageRules = {
 const peer = { id: 'bob', name: 'Bob', username: 'bob' }
 
 describe('room policies', () => {
+  it('respects delivery restrictions, the author and the actual member removal permission', () => {
+    const own = message('file', { text: '', editDescription: 'caption' })
+    const edit = (channel = room()) => messageActions(own, channel, user, server, () => true, 1100).edit
+    expect(edit()).toBe(true)
+    expect(edit(room('r', { readOnly: true }))).toBe(false)
+    expect(edit(room('r', { blocker: true }))).toBe(false)
+    expect(memberActions(room(), user, peer, key => key.startsWith('kick-user-from-any-'))).not.toContain('remove')
+    expect(memberActions(room(), user, peer, key => key === 'remove-user')).toContain('remove')
+  })
+
   it('prevents remote role and visibility changes even for an administrator', () => {
     const remote = room('remote', { type: 'p', federated: true, federation: { protocol: 'Matrix' }, roles: ['owner'] })
     const rights = managementRights(remote, () => true)

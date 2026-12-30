@@ -3,6 +3,7 @@ import * as v from 'valibot'
 import type { Identity } from '../domain/model'
 import type { AccountSettings } from '../domain/settings'
 import type { DeviceStorage } from './database'
+import { nativeRecords } from '../platform/records'
 import { accountSettings } from './preferences'
 import { accountKey } from './secure'
 
@@ -38,7 +39,7 @@ const profile = v.object({
       katex: v.optional(v.object({ parenthesis: v.boolean(), dollar: v.boolean() })),
       hiddenEvents: v.optional(v.array(v.string())), retention: v.optional(v.boolean()),
       loginForm: v.boolean(), readOnly: v.optional(v.boolean()),
-      receipts: v.optional(v.boolean()), receiptDetails: v.optional(v.boolean()), translate: v.optional(v.boolean()),
+      colorPreview: v.optional(v.boolean()), groupingSeconds: v.optional(v.number()), slackBridge: v.optional(v.boolean()), translate: v.optional(v.boolean()),
       threadDefault: preference, directLimit: v.optional(v.number()), selfDM: v.optional(v.boolean()), maxMessage: v.number(), maxFile: v.number(),
       threads: v.boolean(), discussions: v.optional(v.boolean()),
       encryption: v.optional(v.object({
@@ -108,6 +109,10 @@ export class AccountRegistry {
     this.pending = this.pending.then(async () => {
       try { await this.db.saveRegistry(raw) }
       catch {
+        if (nativeRecords) {
+          this.notice('errors.saveAccounts')
+          return
+        }
         try { this.local().setItem(key, raw) }
         catch { this.notice('errors.saveAccounts') }
         return

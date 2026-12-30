@@ -3,7 +3,7 @@ import { t, storedText } from '@/i18n'
 import { ActionButton, DialogFrame, FormActions, Hint, IconButton, Menu, MenuItem, MenuSeparator, Notice } from '@/ui/components'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import {
-  Check, CheckCheck, CircleDot, Copy, Ellipsis, Flag, Forward, Languages, Link2, Mail, Smile, LockKeyhole, MessageSquare, MessagesSquare, Pencil,
+  CircleDot, Copy, Ellipsis, Flag, Forward, Languages, Link2, Mail, Smile, LockKeyhole, MessageSquare, MessagesSquare, Pencil,
   Pin, PinOff, Quote, Star, Trash2,
 } from '@lucide/vue'
 import { useClient } from '@/ui/composables/useClient'
@@ -20,6 +20,7 @@ import Avatar from '@/ui/shared/Avatar.vue'
 import EmojiCode from '@/ui/shared/EmojiCode.vue'
 import EmojiMenu from '@/ui/shared/EmojiMenu.vue'
 import MessageBody from './MessageBody.vue'
+import RichText from './RichText.vue'
 import MessageEditor from './MessageEditor.vue'
 import ThreadBadge from './ThreadBadge.vue'
 import ThreadFollowButton from './ThreadFollowButton.vue'
@@ -67,7 +68,7 @@ function onFullscreenChange(event: Event) {
 
 function edit() {
   if (!props.ws.actions.allowed(props.message).edit) return
-  text.value = props.message.text
+  text.value = props.message.editDescription ?? props.message.text
   editing.value = true
 }
 
@@ -104,6 +105,10 @@ defineExpose({ edit })
     </div>
     <template v-else-if="message.system">
       <span class="system-text"><b>{{ message.author.name }}</b> {{ storedText(message.system) }} {{ message.eventTarget }}
+        <template v-if="message.encrypted">
+          <span v-if="locked">{{ t('chat.missingKey') }}</span>
+          <MessageBody v-else :ws="ws" :message="message"/>
+        </template>
         <ActionButton variant="link" v-if="message.discussionId" @click="ws.run(() => ws.openRelated(message.discussionId!))">
           {{ ws.findRoom(message.discussionId) ? t('common.open') : t('common.join') }} {{ message.text ? t('rooms.named', { name: message.text }) : '' }}
         </ActionButton>
@@ -147,7 +152,8 @@ defineExpose({ edit })
         </Hint>
         <template v-for="file in message.attachments" :key="file.url + app.ui.cacheVersion">
           <AttachmentView :ws="ws" :file="file" :rid="message.rid" @retain="previewing = $event"/>
-          <div v-if="file.description && file.description !== message.text" class="help file-note">{{ translated(file, locale) || file.description }}</div>
+          <RichText v-if="file.description && file.description !== message.text" class="help file-note"
+            :ws="ws" :text="translated(file, locale) || file.description"/>
         </template>
         <div v-if="message.reactions.length" class="reactions">
           <Hint v-for="r of message.reactions" :key="r.code" :text="r.usernames.join(', ')">
@@ -163,10 +169,6 @@ defineExpose({ edit })
           <ThreadBadge :ws="ws" :root="message"/>
         </ActionButton>
       </div>
-      <span v-if="allowed.receiptIndicator" role="img" class="read-indicator" :class="{ viewed: !message.unread }"
-        :aria-label="t(message.unread ? 'chat.sent' : 'chat.read')" :title="t(message.unread ? 'chat.sent' : 'chat.read')">
-        <Check v-if="message.unread" class="sm"/><CheckCheck v-else class="sm"/>
-      </span>
       <div v-if="!message.private && !editing && !locked" class="tools">
         <EmojiMenu v-if="allowed.react" :ws="ws" mode="quick" :disabled="!ws.online" @pick="react"/>
         <IconButton v-if="threads && !room?.federation?.blocked" class="quick" :label="t('chat.reply')" @click="ws.threads.openThread(message)"><MessagesSquare/></IconButton>
@@ -175,17 +177,16 @@ defineExpose({ edit })
         <Menu :label="t('chat.actions')">
           <template #trigger><Ellipsis /></template>
           <MenuItem v-if="threads && !room?.federation?.blocked" @select="ws.threads.openThread(message)"><MessagesSquare/> {{ t('chat.reply') }}</MenuItem>
-          <MenuItem v-if="room?.type !== 'l' && !ws.server.readOnly && ws.server.discussions !== false && !ws.room?.parentId && !ws.room?.federated && !ws.room?.archived && !ws.room?.readOnly && !locked"
+          <MenuItem v-if="room && !ws.server.readOnly && ws.server.discussions !== false && ws.management.canDiscuss(room, message.author.id) && !locked"
             :disabled="!ws.online" @select="app.dialog('discussion', '', message.id)"><MessageSquare/> {{ t('rooms.createDiscussion') }}</MenuItem>
           <MenuItem v-if="(message.text || message.attachments.length) && allowed.quote" @select="emit('quote', message)"><Quote/> {{ t('chat.quote') }}</MenuItem>
           <MenuItem v-if="allowed.forward && room?.type !== 'l' && room?.type !== 'd' && (message.author.id !== ws.user.id || ws.server.selfDM !== false)
             && (ws.management.allowed('create-d', undefined, true) || ws.state.rooms.some(item => item.peerId === message.author.id))"
             :disabled="!ws.online" @select="replyDirect"><Mail/> {{ t('chat.directReply') }}</MenuItem>
           <MenuItem v-if="allowed.forward" :disabled="!ws.online" @select="task = 'forward'"><Forward/> {{ t('chat.forward') }}</MenuItem>
-          <MenuItem v-if="room && !message.private && !thread" :disabled="!ws.online || ws.rooms.activeReads.has(room.id)"
+          <MenuItem v-if="room && !message.private && message.author.id !== ws.user.id" :disabled="!ws.online || ws.rooms.activeReads.has(room.id)"
             @select="ws.rooms.read(room!, false, 'manual', message.id)"><CircleDot/> {{ t('chat.unreadFrom') }}</MenuItem>
           <MenuItem v-if="message.reactions.length" @select="task = 'reactions'"><Smile/> {{ t('chat.reactions') }}</MenuItem>
-          <MenuItem v-if="allowed.receipts" :disabled="!ws.online" @select="task = 'receipts'"><CheckCheck/> {{ t('chat.receipts') }}</MenuItem>
           <MenuItem v-if="available" :disabled="translating || (!ready && !ws.online)" @select="translate">
             <Languages/> {{ locale ? t('chat.showOriginal') : t('chat.translate') }}
           </MenuItem>
@@ -234,8 +235,6 @@ defineExpose({ edit })
 .message time,.message .edited { color: var(--muted); font-weight: var(--weight-body); font-size: var(--text-time);
   line-height: 1.4; }
 .message .byline svg { color: var(--secondary); align-self: center; width: 12px; height: 12px; }
-.message .read-indicator { display: flex; padding-top: var(--space-2); color: var(--secondary); }
-.message .read-indicator.viewed { color: var(--accent-text); }
 .message .byline .gold { color: var(--favorite); }
 .message .mini-time { opacity: 0; display: block; font-size: var(--text-micro); text-align: center; }
 .message:hover .mini-time { opacity: 1; }
@@ -272,7 +271,6 @@ defineExpose({ edit })
     box-shadow: none; padding: 0; }
   .message > .tools .quick { display: none; }
   .message .byline { padding-right: 26px; }
-  .message:not(.grouped) .read-indicator { margin-right: 26px; }
   .message.grouped { padding-right: 41px; }
 }
 </style>

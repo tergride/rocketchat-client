@@ -187,6 +187,21 @@ fn login_destination(
     Ok((start, None))
 }
 
+// Iframe sign-in can replace the login URL with /home through the SPA router.
+// Ask the workspace for its normal desktop handoff once, without reading web session data.
+fn desktop_return(base: &Url, mut current: Url) -> Option<Url> {
+    if relative(base, &current)?.trim_end_matches('/') != "home"
+        || current.query().is_some()
+        || current.fragment().is_some()
+    {
+        return None;
+    }
+    current
+        .query_pairs_mut()
+        .append_pair("loginClient", "desktop");
+    Some(current)
+}
+
 fn cas_callback(base: &Url, url: &Url, expected: &str) -> bool {
     relative(base, url).and_then(|path| path.strip_prefix("_cas/")) == Some(expected)
         && url.fragment().is_none()
@@ -213,12 +228,14 @@ pub async fn open_login_window(
     if app.webview_windows().keys().any(|name| is_window(name)) {
         return Err("login-busy");
     }
+    let interactive = provider.is_none();
     let (start, cas) = login_destination(&base, provider, dev)?;
     let cas_only = cas.is_some();
     let (sender, receiver) = oneshot::channel();
     let pending = Arc::new(Mutex::new(Some(sender)));
     let completed = pending.clone();
     let callback = pending.clone();
+    let return_base = base.clone();
     let workspace = base.clone();
     let trusted = Arc::new(AtomicBool::new(false));
     let loaded = trusted.clone();
@@ -278,7 +295,24 @@ pub async fn open_login_window(
             finish(&pending, Err("cancel"));
         }
     });
-    let outcome = tokio::time::timeout(Duration::from_secs(300), receiver).await;
+    let mut receiver = receiver;
+    let wait = async {
+        if interactive {
+            loop {
+                tokio::select! {
+                    result = &mut receiver => return result,
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                        if let Some(url) = popup.url().ok().and_then(|u| desktop_return(&return_base, u)) {
+                            let _ = popup.navigate(url);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        receiver.await
+    };
+    let outcome = tokio::time::timeout(Duration::from_secs(300), wait).await;
     let _ = popup.destroy();
     outcome
         .map_err(|_| "login-timeout")?
@@ -347,6 +381,19 @@ mod tests {
         assert!(start("http://auth.example.org/login").is_err());
         assert!(start("https://auth.example.org/login?service=other").is_err());
         assert!(start("http://127.0.0.1:8080/").is_err());
+    }
+
+    #[test]
+    fn only_a_plain_workspace_home_can_resume_interactive_sign_in() {
+        let base = Url::parse("https://chat.example.org/prefix").unwrap();
+        let resume = |s: &str| desktop_return(&base, Url::parse(s).unwrap());
+        let target = resume("https://chat.example.org/prefix/home").unwrap();
+        assert_eq!(target.query(), Some("loginClient=desktop"));
+        assert!(resume(target.as_str()).is_none());
+        assert!(resume("https://other.example.org/prefix/home").is_none());
+        assert!(resume("https://chat.example.org/home").is_none());
+        assert!(resume("https://chat.example.org/prefix/home#invite").is_none());
+        assert!(resume("https://chat.example.org/prefix/home?code=example").is_none());
     }
 
     #[test]

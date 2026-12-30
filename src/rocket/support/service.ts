@@ -76,7 +76,9 @@ export class Support implements SupportApi {
       return page(data, 'inquiries', row => conversation(row, true))
     }
     const data = await this.api.get('livechat/rooms', {
-      ...limit(offset), agents: scope === 'mine' ? [this.userId] : undefined, roomName: query.trim() || undefined,
+      ...limit(offset), agents: scope === 'mine' ? [this.userId] : filter.agents, roomName: query.trim() || undefined,
+      createdAt: JSON.stringify(filter.createdAt), closedAt: closed ? JSON.stringify(filter.closedAt) : undefined,
+      customFields: JSON.stringify(filter.customFields),
       departmentId: department || undefined, open: !closed, sort: JSON.stringify(closed ? { closedAt: -1 } : { lm: -1 }),
     })
     return page(data, 'rooms', row => conversation(row))
@@ -92,6 +94,7 @@ export class Support implements SupportApi {
     const row = object((await this.api.get('livechat/visitors.info', { visitorId })).visitor)
     if (!visitorId || row._id !== visitorId) throw new ClientError('invalid')
     return {
+      multipleEmails: array(row.visitorEmails).length > 1, multiplePhones: array(row.phone).length > 1,
       id: visitorId, name: string(row.name), fields: fieldValues(row.livechatData),
       email: string(object(array(row.visitorEmails)[0]).address), phone: string(object(array(row.phone)[0]).phoneNumber),
     }
@@ -133,17 +136,31 @@ export class Support implements SupportApi {
   }
   async join(roomId: string) { await this.api.get('livechat/room.join', { roomId }) }
 
-  async edit(room: Conversation, visitor: Visitor) {
-    if (room.visitor !== visitor.id || !room.open) throw new ClientError('invalid')
+  async edit(room: Conversation, visitor: Visitor, original: Visitor) {
+    if (room.visitor !== visitor.id || original.id !== visitor.id || !room.open) throw new ClientError('invalid')
+    const email = visitor.email.trim() !== original.email.trim()
+    const phone = visitor.phone.trim() !== original.phone.trim()
+    if (email || phone) {
+      const current = await this.visitor(visitor.id)
+      if ((email && (current.multipleEmails || current.email !== original.email)) ||
+          (phone && (current.multiplePhones || current.phone !== original.phone))) throw new ClientError('conflict')
+    }
+    const fields = Object.fromEntries(Object.entries(fieldValues(visitor.fields)).filter(([key, value]) => original.fields[key] !== value))
     await this.api.post('livechat/room.saveInfo', {
       roomData: { _id: room.rid, topic: room.topic, tags: room.tags, livechatData: fieldValues(room.fields) },
-      guestData: { _id: visitor.id, name: visitor.name, email: visitor.email, phone: visitor.phone, livechatData: fieldValues(visitor.fields) },
+      guestData: {
+        _id: visitor.id, name: visitor.name === original.name ? undefined : visitor.name,
+        // saveGuest ignores empty strings. The model unsets a contact when it trims to empty.
+        email: email ? visitor.email.trim() || ' ' : undefined, phone: phone ? visitor.phone.trim() || ' ' : undefined,
+        livechatData: Object.keys(fields).length ? fields : undefined,
+      },
     })
   }
 
-  async destinations(department: boolean, query: string, offset: number) {
+  async destinations(department: boolean, query: string, offset: number, onlyAvailable = false) {
     const data = await this.api.get(department ? 'livechat/department' : 'livechat/users/agent', {
       ...limit(offset), text: query.trim() || undefined, enabled: department ? true : undefined,
+      onlyAvailable: !department && onlyAvailable ? true : undefined,
     })
     return page(data, department ? 'departments' : 'users', row => ({
       id: required(row._id), name: name(row), username: string(row.username), available: row.statusLivechat === 'available',

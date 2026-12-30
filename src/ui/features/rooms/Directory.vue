@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { concealSpoilers } from '@/domain/spoilers'
 import { t } from '@/i18n'
 import { ActionButton, FormActions, IconButton, Notice, SearchField, SelectField, Spinner, TextField } from '@/ui/components'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -6,7 +7,8 @@ import { Check, Eye, Plus, Users, X } from '@lucide/vue'
 import { useClient } from '@/ui/composables/useClient'
 import type { Workspace } from '@/app/sessions/workspace'
 import { problem } from '@/domain/errors'
-import type { Directory, DirectoryScope, RoomPreview, RoomResult, User } from '@/domain/model'
+import type { Directory, DirectoryScope, DirectorySort, RoomPreview, RoomResult, User } from '@/domain/model'
+import ArchivedHistory from './ArchivedHistory.vue'
 import JoinInvitation from '../accounts/JoinInvitation.vue'
 import InviteLink from './InviteLink.vue'
 import RoomEntry from './RoomEntry.vue'
@@ -22,7 +24,34 @@ const canLink = computed(() => !!ws.room && ws.room.id === source && ws.manageme
 const link = ref(false)
 const joining = ref(false)
 const term = ref(props.invite ? '' : app.ui.directoryQuery)
-const scope = ref<DirectoryScope>(term.value ? 'channels' : 'all')
+const people = computed(() => ws.management.allowed('view-outside-room', undefined, true) && ws.management.allowed('view-d-room', undefined, true))
+const channels = computed(() => ws.management.allowed('view-c-room', undefined, true))
+const canPreview = computed(() => ws.management.allowed('preview-c-room', undefined, true))
+const scope = ref<DirectoryScope>(term.value && channels.value ? 'channels' : 'all')
+const archive = ref<RoomResult>()
+const order = ref<DirectorySort['order']>(1)
+const field = ref<DirectorySort['field']>('name')
+const options = computed(() => [
+  { value: 'all', label: t('rooms.quickSearch') },
+  ...(people.value ? [{ value: 'users', label: t('rooms.people') }] : []),
+  ...(channels.value ? [{ value: 'channels', label: t('rooms.channels') }] : []),
+  { value: 'teams', label: t('rooms.teams') }, { value: 'hidden', label: t('rooms.hidden') },
+  { value: 'archived', label: t('rooms.archiveList') },
+  ...(people.value ? [{ value: 'external', label: t('rooms.external') }] : []),
+])
+const sortable = computed(() => ['users', 'external', 'teams', 'channels'].includes(scope.value))
+const fields = computed(() => {
+  const full = ws.management.allowed('view-full-other-user-info')
+  return [{ value: 'name', label: t('rooms.sortName') }, ...(['users', 'external'].includes(scope.value) ? [
+    { value: 'username', label: t('rooms.sortLogin') },
+    ...(full ? [{ value: 'email', label: t('accounts.email') }, { value: 'createdAt', label: t('rooms.created') }] : []),
+  ] : [
+    { value: 'createdAt', label: t('rooms.created') }, { value: 'usersCount', label: t('rooms.sortMembers') },
+    { value: 'lastMessage', label: t('rooms.sortActivity') },
+  ])]
+})
+watch(options, rows => { if (!rows.some(row => row.value === scope.value)) scope.value = 'all' })
+watch(scope, () => { field.value = 'name'; order.value = 1 })
 const error = ref('')
 const loading = ref(false)
 const opening = ref(false)
@@ -73,7 +102,7 @@ function toggleGroup() {
   recipients.value = []
 }
 
-watch([term, scope, group], ([query, type], _, cleanup) => {
+watch([term, scope, group, field, order], ([query, type], _, cleanup) => {
   const epoch = ++generation
   error.value = ''
   result.value = { users: [], rooms: [] }
@@ -86,7 +115,7 @@ async function search(epoch: number, offset = 0) {
   loading.value = true
   error.value = ''
   try {
-    const found = await ws.rooms.find(term.value, scope.value, offset)
+    const found = await ws.rooms.find(term.value, scope.value, offset, sortable.value ? { field: field.value, order: order.value } : undefined)
     if (epoch !== generation) return
     const hideSelf = !browse.value || ws.server.selfDM === false
     const users = found.users.filter(user => !(hideSelf && user.id === ws.user.id))
@@ -106,7 +135,7 @@ async function preview(room?: RoomResult) {
   details.value = undefined
   error.value = code.value = ''
   needsCode.value = !!room?.locked
-  if (!room || !ws.client.previewRoom) return
+  if (!room || !ws.client.previewRoom || !canPreview.value) return
   const id = room.id
   loading.value = true
   try {
@@ -159,6 +188,7 @@ onBeforeUnmount(() => { disposed = true; generation++ })
     <Notice>{{ t('rooms.unarchiveHint') }}</Notice>
     <FormActions :disabled="busy || !canRestore" @cancel="restoring = undefined" @confirm="restore(restoring!)">{{ t('rooms.unarchive') }}</FormActions>
   </div>
+  <ArchivedHistory v-else-if="archive" :ws="ws" :room="archive" @back="archive = undefined"/>
   <form v-else-if="selected" class="stack" @submit.prevent="open(undefined, selected)">
     <ActionButton variant="link" :disabled="opening" @click="preview()">{{ t('rooms.backToList') }}</ActionButton>
     <h3>{{ selected.title }}</h3>
@@ -169,7 +199,7 @@ onBeforeUnmount(() => { disposed = true; generation++ })
     <p v-if="selected.members" class="help">{{ participants(selected.members) }}</p>
     <div v-for="msg in details?.messages" :key="msg.id">
       <b>{{ msg.author.name }}</b> <time class="help">{{ fullTime(msg.time) }}</time>
-      <p class="excerpt">{{ msg.text }}</p>
+      <p class="excerpt">{{ concealSpoilers(msg.text) }}</p>
     </div>
     <TextField v-if="needsCode" v-model="code" type="password" :label="t('rooms.joinCode')" required autocomplete="off"/>
     <Notice v-if="error" tone="error">{{ error }}</Notice>
@@ -183,11 +213,11 @@ onBeforeUnmount(() => { disposed = true; generation++ })
       <ActionButton v-if="canLink" small @click="link = true">{{ t('rooms.inviteLink') }}</ActionButton>
     </div>
     <div v-if="browse" class="filters">
-      <SelectField v-model="scope" :label="t('rooms.browse')" :options="[
-        { value: 'all', label: t('rooms.quickSearch') }, { value: 'users', label: t('rooms.people') },
-        { value: 'channels', label: t('rooms.channels') }, { value: 'teams', label: t('rooms.teams') },
-        { value: 'hidden', label: t('rooms.hidden') }, { value: 'archived', label: t('rooms.archiveList') }, { value: 'external', label: t('rooms.external') },
-      ]"/>
+      <SelectField v-model="scope" :label="t('rooms.browse')" :options="options"/>
+      <template v-if="sortable">
+        <SelectField v-model="field" :label="t('rooms.sortBy')" :options="fields"/>
+        <ActionButton small @click="order = order === 1 ? -1 : 1">{{ t(order === 1 ? 'rooms.asc' : 'rooms.desc') }}</ActionButton>
+      </template>
       <ActionButton small @click="joining = true">{{ t('accounts.joinByInvite') }}</ActionButton>
       <ActionButton v-if="canCreateDM && limit > 1" small @click="toggleGroup"><Users/>{{ t('rooms.groupDM') }}</ActionButton>
     </div>
@@ -215,13 +245,13 @@ onBeforeUnmount(() => { disposed = true; generation++ })
     </UserRow>
     <div v-for="room of result.rooms" :key="room.id" class="entry flex">
       <template v-if="room.archived">
-        <b class="grow clip">{{ room.title }}</b>
+        <RoomEntry :room="room" joined class="grow" :disabled="busy || !room.type" @click="archive = room"/>
         <ActionButton v-if="canRestore" small :disabled="busy" @click="restoring = room">{{ t('rooms.unarchive') }}</ActionButton>
         <span v-else class="help">{{ t('rooms.archived') }}</span>
       </template>
       <RoomEntry v-else :room="room" :joined="room.hidden || !!ws.findRoom(room.id)" class="grow"
         :disabled="busy" @click="room.locked && !ws.findRoom(room.id) && !room.hidden ? preview(room) : open(undefined, room)"/>
-      <IconButton v-if="!room.hidden && !ws.findRoom(room.id)" :disabled="busy" :label="t('rooms.previewRoom', { name: room.title })"
+      <IconButton v-if="canPreview && !room.hidden && !ws.findRoom(room.id)" :disabled="busy" :label="t('rooms.previewRoom', { name: room.title })"
         @click="preview(room)"><Eye/></IconButton>
     </div>
     <p v-if="loading"><Spinner class="sm" :label="t('common.search')"/></p>

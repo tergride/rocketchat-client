@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { t } from '@/i18n'
 import type { Workspace } from '@/app/sessions/workspace'
 import type { AdminUser, Administration, UserFields } from '@/domain/admin/console'
-import { CheckField, FormActions, Notice, TextField } from '@/ui/components'
+import type { CustomField } from '@/domain/profile'
+import { useClient } from '@/ui/composables/useClient'
+import { useWorkspaceTask } from '@/ui/composables/useWorkspaceTask'
+import CustomFields from '../accounts/CustomFields.vue'
+import { CheckField, FormActions, Notice, TextArea, TextField } from '@/ui/components'
 import ConfirmOperation from '@/ui/shared/ConfirmOperation.vue'
 import VerificationField from '@/ui/shared/VerificationField.vue'
 import { useChallenge } from '@/ui/composables/useChallenge'
@@ -16,7 +20,20 @@ const emit = defineEmits<{ cancel: []; saved: [] }>()
 const { code, method, busy, error, ready, run, clear } = useChallenge(ws)
 const info = computed(() => ws.management.allowed(user ? 'edit-other-user-info' : 'create-user'))
 const credentials = computed(() => ws.management.allowed(user ? 'edit-other-user-password' : 'create-user'))
+const app = useClient()
+const custom = ref<CustomField[]>([])
+const fields = useWorkspaceTask(ws)
+onMounted(() => {
+  if (!info.value || user && !ws.management.allowed('view-full-other-user-info')) return
+  void fields.run(async () => {
+    const definitions = await app.access(ws.server).fields()
+    if (fields.current()) custom.value = definitions.map(field => ({
+      ...field, value: user ? user.customFields?.[field.name] ?? '' : field.value,
+    }))
+  })
+})
 const form = reactive({
+  bio: user?.bio ?? '', nickname: user?.nickname ?? '',
   username: user?.username ?? '', name: user?.name ?? '', email: user?.email ?? '',
   password: '', repeat: '', required: user?.required ?? true, verified: user?.verified ?? false,
   join: true, mail: false, temporary: false,
@@ -39,6 +56,13 @@ const changes = computed(() => {
     for (const key of ['username', 'name', 'email'] as const) {
       if (form[key].trim() !== user?.[key]) values[key] = form[key].trim()
     }
+    for (const key of ['bio', 'nickname'] as const) {
+      if (form[key].trim() !== (user?.[key] ?? '')) values[key] = form[key].trim()
+    }
+    const updated = custom.value.filter(field => !field.disabled && field.value !== (user?.customFields?.[field.name] ?? ''))
+    if (updated.length) {
+      values.customFields = Object.fromEntries(custom.value.filter(field => !field.disabled).map(field => [field.name, field.value]))
+    }
     if (!user || values.email || user.verified !== form.verified) values.verified = form.verified
     if (!user) {
       values.joinDefaultChannels = form.join
@@ -53,7 +77,7 @@ const changes = computed(() => {
   }
   return values
 })
-const valid = computed(() => ws.online && !user?.federated && !!Object.keys(changes.value).length &&
+const valid = computed(() => !fields.busy.value && (!fields.error.value || !!user) && ws.online && !user?.federated && !!Object.keys(changes.value).length &&
   (user || !!(form.username.trim() && form.name.trim() && form.email.trim() && (form.password || form.temporary))) &&
   (!form.temporary || !!changes.value.temporaryPassword?.recipient) &&
   (!credentials.value || form.repeat === form.password))
@@ -87,6 +111,14 @@ function save() {
       <TextField v-model="form.email" @update:model-value="form.verified = false" type="email" :label="t('accounts.email')"
         :disabled="busy || !info" :required="!user || !!user.email || form.temporary" autocomplete="off"/>
       <CheckField v-model="form.verified" :disabled="busy || !info || !form.email.trim()">{{ t('admin.verified') }}</CheckField>
+    </template>
+    <template v-if="info">
+      <TextField v-model="form.nickname" :label="t('accounts.nickname')" :disabled="busy" maxlength="120"/>
+      <label class="field">{{ t('accounts.bio') }}
+        <TextArea v-model="form.bio" :label="t('accounts.bio')" :rows="3" maxlength="260" :disabled="busy"/>
+      </label>
+      <Notice v-if="fields.error.value" tone="error">{{ fields.error.value }}</Notice>
+      <CustomFields :fields="custom"/>
     </template>
     <template v-if="credentials">
       <template v-if="ws.management.allowed('send-mail')">

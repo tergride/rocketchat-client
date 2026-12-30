@@ -33,8 +33,12 @@ const selected = ref(false)
 const channels = ref<TeamMemberChannel[]>([])
 const removeChannels = computed(() => action.value === 'remove' && room.teamMain && ws.management.allowed('view-all-team-channels', room))
 const rejected = ref(false)
-const roles = computed(() => ws.management.rolesFor(room.id, details.value.id))
-const actions = computed(() => ws.management.actionsFor(room, details.value, banned))
+const membership = ref<boolean>()
+const needsCheck = computed(() => !banned && room.type !== 'd' && room.type !== 'l' && !room.federated && !room.abac && details.value.id !== ws.user.id)
+const roles = computed(() => needsCheck.value && !membership.value ? [] : ws.management.rolesFor(room.id, details.value.id))
+const actions = computed(() => ws.management.actionsFor(room, details.value, banned)
+  .filter(code => !needsCheck.value || membership.value || code === 'report' || code === 'ignore'))
+const invite = computed(() => needsCheck.value && membership.value === false && ws.management.canInvite(room))
 const presence = computed(() => ws.state.profiles.get(details.value.username)?.status ?? details.value.status)
 const current = app.ui.person
 const active = () => app.active === ws && app.ui.person === current && app.ui.dialog === 'person' && !ws.closedSession
@@ -76,11 +80,26 @@ onMounted(async () => {
     const data = await ws.client.people.details(person)
     if (!active()) return
     details.value = data
+    if (needsCheck.value) {
+      const member = await ws.client.people.isMember(room.id, data.id)
+      if (!active()) return
+      membership.value = member
+    }
     ws.state.profiles.set(data.username, { id: data.id, username: data.username, name: data.name,
       status: data.status, statusText: data.statusText })
   } catch (e) { error.value = t(problem(e).key) }
   finally { loading.value = false }
 })
+async function addMember() {
+  if (!invite.value || busy.value || !active() || ws.room?.id !== room.id) return
+  busy.value = true
+  try {
+    await ws.rooms.invite(room, details.value.id)
+    if (active()) app.dialog('')
+  } catch (e) { error.value = t(problem(e).key) }
+  finally { busy.value = false }
+}
+
 async function submit(code?: MemberAction) {
   if (!active() || busy.value || !ws.online || !details.value.id || ws.room?.id !== room.id) return
   busy.value = true
@@ -149,6 +168,7 @@ async function submit(code?: MemberAction) {
         <template v-if="details.created"><dt>{{ t('rooms.registered') }}</dt><dd>{{ fullTime(details.created) }}</dd></template>
         <template v-for="item in details.fields" :key="item.name"><dt>{{ item.name }}</dt><dd>{{ item.value }}</dd></template>
       </dl>
+      <ActionButton v-if="invite" :disabled="busy" @click="addMember">{{ t('rooms.invite') }}</ActionButton>
       <ActionButton v-if="canMessage && details.id" variant="primary" :disabled="busy" @click="submit()"><MessageSquare/>{{ t('rooms.sendDM') }}</ActionButton>
       <ActionButton v-if="details.id === ws.user.id" @click="app.dialog('profile')">{{ t('accounts.myProfile') }}</ActionButton>
     </template>

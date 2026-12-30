@@ -9,15 +9,32 @@ import { durationUnit, durationValue, timeFactors } from '../src/domain/admin/se
 import { settings, Settings } from '../src/rocket/admin/settings'
 import { visiblePermission } from '../src/domain/admin/roles'
 import { Moderation } from '../src/rocket/admin/moderation'
+import { hookDetails } from '../src/rocket/admin/hooks'
 import { Roles } from '../src/rocket/admin/roles'
 import { Imports } from '../src/rocket/admin/imports'
 import { Transport } from '../src/rocket/transport'
 
+test('webhook diagnostics retain status and counts without exposing payloads, headers or URLs', () => {
+  const view = JSON.parse(hookDetails({
+    prepareSentMessage: [{ msg: 'private' }],
+    httpCallData: { method: 'POST', headers: { authorization: 'private' }, url: 'https://example.test/private' },
+    httpResult: JSON.stringify({ statusCode: 404, data: 'private', error: 'private' }),
+    httpError: { code: 'ETIMEDOUT', message: 'private' }, error: 'private',
+  }))
+  expect(view).toMatchObject({
+    prepareSentMessage: 1, httpCall: { method: 'POST' }, httpResult: { statusCode: 404 },
+    httpError: { code: 'ETIMEDOUT' },
+  })
+  expect(JSON.stringify(view)).not.toContain('private')
+})
+
 test('workspace tools match granted global rights, personal and room-level access does not imply server access', () => {
   expect(sections(key => ['access-marketplace', 'edit-message', 'view-d-room', 'edit-room'].includes(key))).toEqual([])
-  expect(sections(key => key === 'view-statistics')).toEqual(['overview'])
+  expect(sections(key => key === 'view-statistics')).toEqual(['overview', 'analytics'])
+  expect(sections(key => key === 'view-logs')).toEqual([])
   expect(sections(key => key === 'manage-selected-settings')).toContain('settings')
   expect(visiblePermission('change-setting-LDAP_Enable')).toBe(false)
+  expect(visiblePermission('change-setting-Message_Read_Receipt_Enabled')).toBe(false)
   expect(visiblePermission('manage-license')).toBe(false)
   expect(visiblePermission('manage-cloud')).toBe(true)
   expect(visiblePermission('add-oauth-service')).toBe(true)

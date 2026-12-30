@@ -8,6 +8,12 @@ import type { Transport } from './transport'
 export class RoomMembersApi implements MemberApi {
   constructor(private readonly api: Pick<Transport, 'get' | 'post'>, private readonly serverUrl: string) {}
 
+  async isMember(roomId: string, userId: string) {
+    const result = await this.api.get('rooms.isMember', { roomId, userId })
+    if (typeof result.isMember !== 'boolean') throw new ClientError('invalid')
+    return result.isMember
+  }
+
   async details(person: Pick<User, 'id' | 'username'>): Promise<UserDetails> {
     const data = await this.api.get('users.info', person.id ? { userId: person.id } : { username: person.username })
     const row = object(data.user)

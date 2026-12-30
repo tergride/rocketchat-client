@@ -54,10 +54,6 @@ export function mayDeleteMessage(author: string | undefined, timestamp: number |
     (has('delete-message') || author === user.id && has('delete-own-message', true))
 }
 
-export function readReceiptsEnabled(room: Room | undefined, server: Server) {
-  return !!room && !!server.receipts && !room.federated
-}
-
 export function messageActions(message: Message, room: Room | undefined, user: User, server: Server,
   has: (permission: string, fallback?: boolean) => boolean, now: number) {
   const own = message.author.id === user.id
@@ -69,8 +65,9 @@ export function messageActions(message: Message, room: Room | undefined, user: U
   const mayEdit = has('edit-message') || own && rules?.edit !== false
   const mayDelete = mayDeleteMessage(message.author.id, message.time, user, server, has, now)
   return {
-    edit: active && !room.federation?.blocked && !server.readOnly && unlocked && !!message.text && mayEdit && within(rules?.editMinutes) &&
-      !(message.encrypted && (!own || message.attachments.length)),
+    edit: active && !room.readOnly && !room.blocker && !room.blocked && !room.federation?.blocked && !server.readOnly &&
+      unlocked && (!!message.text || message.editDescription !== undefined || message.encrypted && !!message.attachments.length) &&
+      mayEdit && within(rules?.editMinutes) && (!message.encrypted || own && !message.removedFiles && !!message.ciphertext),
     remove: active && mayDelete,
     pin: active && room.type !== 'l' && unlocked && rules?.pin !== false && has('pin-message', true),
     star: unlocked && !message.private && rules?.star !== false,
@@ -79,8 +76,6 @@ export function messageActions(message: Message, room: Room | undefined, user: U
     forward: !!room && !message.encrypted && !message.private && !message.system && !room.abac && !server.readOnly,
     report: !own && !message.private && !message.system && !message.encrypted,
     translate: !own && !message.private && !message.encrypted && !room?.encrypted && !room?.abac && !room?.federated && !!server.translate && has('auto-translate'),
-    receiptIndicator: own && readReceiptsEnabled(room, server) && !message.private,
-    receipts: readReceiptsEnabled(room, server) && !!server.receiptDetails && !message.private,
     quote: active && !server.readOnly && unlocked && !room.readOnly && !room.abac,
   }
 }

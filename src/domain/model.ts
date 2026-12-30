@@ -55,8 +55,9 @@ export interface Server {
   messageRules?: MessageRules
   retention?: boolean
   hiddenEvents?: string[]
-  receipts?: boolean
-  receiptDetails?: boolean
+  colorPreview?: boolean
+  groupingSeconds?: number
+  slackBridge?: boolean
   translate?: boolean
   /** Community restricts message writes and discussions independently of room and administration permissions. */
   readOnly?: boolean
@@ -232,7 +233,8 @@ export interface Message {
   private?: boolean
   editedAt?: number
   editor?: string
-  unread?: boolean
+  editDescription?: string
+  groupable?: boolean
   translations?: Record<string, string>
   edited: boolean
   pinned: boolean
@@ -284,6 +286,7 @@ export interface Changes {
   deleted: string[]
 }
 
+export type DirectorySort = { field: 'name' | 'username' | 'email' | 'createdAt' | 'usersCount' | 'lastMessage'; order: 1 | -1 }
 export type DirectoryScope = 'all' | 'channels' | 'teams' | 'users' | 'external' | 'hidden' | 'archived'
 export interface RoomParent {
   id: string
@@ -292,6 +295,7 @@ export interface RoomParent {
   access: 'open' | 'hidden' | 'public'
 }
 export interface RoomResult {
+  type?: RoomKind
   id: string
   name: string
   title: string
@@ -368,12 +372,6 @@ export interface Outgoing {
 
 export type SubscriptionChange = Partial<Pick<Room, 'unread' | 'mentions' | 'alert' | 'lastRead' | 'favorite' | 'threadUnread' | 'threadMentions'>>
 
-export interface ReadProgress {
-  rid: string
-  until: number
-  thread?: string
-}
-
 export type Activity = 'typing' | 'recording' | 'uploading' | 'playing'
 export interface ParticipantActivity {
   name: string
@@ -382,7 +380,6 @@ export interface ParticipantActivity {
 
 export type StreamEvent =
   | { kind: 'announcements' }
-  | { kind: 'messages-read' } & ReadProgress
   | { kind: 'message'; message: Message }
   | { kind: 'delete'; rid: string; id: string }
   | { kind: 'room-activity'; rid: string; thread?: string; name: string; activity?: Activity }
@@ -408,7 +405,7 @@ export type StreamEvent =
   | { kind: 'state'; state: 'connected' | 'lost' | 'denied' }
 
 export interface Stream {
-  watch(rid?: string, receipts?: boolean): void
+  watch(rid?: string): void
   inquiries?(keys: string[]): void
   activity?(away: boolean): void
   presence?(ids: string[]): void
@@ -442,7 +439,6 @@ export interface Client {
   acceptInvite?(token: string): Promise<string>
   customEmojis?(): Promise<CustomEmoji[]>
   settingRooms?(query: string): Promise<{ id: string; title: string }[]>
-  commands?(): Promise<string[]>
   runCommand?(rid: string, command: string, params: string, thread?: string): Promise<void>
   readonly people?: MemberApi
   readonly roomTools?: RoomApi
@@ -459,7 +455,7 @@ export interface Client {
   serverTime?(): number
   settings?(): Promise<Server>
   rooms(): Promise<Room[]>
-  history(room: Room, before?: number, offset?: number): Promise<Page>
+  history(room: Pick<Room, 'id' | 'type'>, before?: number, offset?: number): Promise<Page>
   historyContext?(rid: string, query: HistoryQuery): Promise<HistoryPage | undefined>
   changes(rid: string, since: number): Promise<Changes>
   get(id: string): Promise<Message>
@@ -487,7 +483,7 @@ export interface Client {
   removeFile?(rid: string, fileId: string): Promise<string>
   images?(room: Room, initial: string, offset: number): Promise<{ files: Attachment[]; next?: number }>
   files(room: Room, offset: number, query?: string, group?: FileFilter): Promise<{ files: Attachment[]; count: number; more: boolean }>
-  find(query: string, scope?: DirectoryScope, offset?: number): Promise<Directory>
+  find(query: string, scope?: DirectoryScope, offset?: number, sort?: DirectorySort): Promise<Directory>
   previewRoom?(rid: string): Promise<RoomPreview>
   direct(username: string | string[]): Promise<string>
   join(rid: string, related?: boolean, joinCode?: string): Promise<void>

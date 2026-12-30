@@ -27,7 +27,7 @@ export interface Hook extends HookSummary {
   edits: boolean
   impersonate: boolean
 }
-export type HookRecord = { id: string; time: number; step: string; status: 'failed' | 'complete' | 'pending' }
+export type HookRecord = { details: string; id: string; time: number; step: string; status: 'failed' | 'complete' | 'pending' }
 
 export function newHook(kind: HookKind, username: string): Hook {
   return {

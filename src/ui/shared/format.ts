@@ -1,3 +1,4 @@
+import { concealSpoilers } from '@/domain/spoilers'
 import { computed, ref } from 'vue'
 import { language, quantity, storedText, t } from '@/i18n'
 import type { ChatPreferences } from '@/domain/chat-preferences'
@@ -51,7 +52,7 @@ export const previewLabel = (value: Room['lastText']) => typeof value === 'strin
 export function roomExcerpt(room: Room, self: string, preferences: Pick<ChatPreferences, 'useEmojis' | 'convertAsciiEmoji'>) {
   if (!room.lastText) return ''
   if (room.encrypted) return t('common.encrypted')
-  const raw = previewLabel(room.lastText)
+  const raw = concealSpoilers(previewLabel(room.lastText))
   const text = room.lastIsText && typeof room.lastText === 'string'
     ? spans(raw, t('common.quote'), preferences).map(part => part.value).join('') : raw
   const author = room.lastAuthorId === self ? t('rooms.you')

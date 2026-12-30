@@ -42,6 +42,7 @@ export interface SettingsApi {
   image(item: Setting, file?: File): Promise<void>
   execute(item: Setting, proof?: Verification): Promise<ActionOutcome>
   save(item: Setting, next: Value, proof?: Verification): Promise<void>
+  refreshLogin(proof?: Verification): Promise<void>
   analytics(): Promise<Counter[]>
 }
 

@@ -51,6 +51,8 @@ pub struct UploadFile {
     mime: String,
     size: u64,
     content: Option<String>,
+    #[serde(rename = "avatarUserId")]
+    avatar_user_id: Option<String>,
     fields: Option<CustomFields>,
 }
 
@@ -67,11 +69,18 @@ pub async fn upload_start(
         mime,
         size,
         content: metadata,
+        avatar_user_id,
         fields,
     } = file;
     let avatar = call.path == "/api/v1/users.setAvatar";
     let custom = custom_target(&call.path);
     let mut form = multipart::Form::new();
+    if let Some(user_id) = avatar_user_id {
+        if !avatar || metadata.is_some() || !validate_name(&user_id) {
+            return Err("invalid-upload");
+        }
+        form = form.text("userId", user_id);
+    }
     let field = match (custom, fields) {
         (Some((field, update)), Some(data)) => {
             if metadata.is_some()

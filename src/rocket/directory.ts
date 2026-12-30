@@ -1,4 +1,4 @@
-import type { Directory, DirectoryScope, Room, RoomParent, RoomPreview, RoomResult } from '../domain/model'
+import type { Directory, DirectoryScope, DirectorySort, Room, RoomParent, RoomPreview, RoomResult } from '../domain/model'
 import { ClientError } from '../domain/errors'
 import { array, decodeMessages, decodeUser, number, object, rows, string, type Json } from './decode'
 import type { Transport } from './transport'
@@ -8,6 +8,7 @@ function decodeRoom(row: Json, hidden = false): RoomResult[] {
   const name = string(row.name) || string(row.fname)
   if (!id || !name || (row.archived && !hidden) || (row.t === 'd' && !hidden)) return []
   return [{
+    type: row.t === 'p' || row.t === 'd' || row.t === 'c' ? row.t : undefined,
     id, name, title: string(row.fname) || name, topic: string(row.topic), archived: row.archived === true, hidden, direct: row.t === 'd',
     team: row.teamMain === true, locked: row.joinCodeRequired === true, members: number(row.usersCount),
   }]
@@ -58,12 +59,12 @@ export class RoomDirectory {
     return result.room
   }
 
-  async find(query: string, scope: DirectoryScope, offset: number): Promise<Directory> {
+  async find(query: string, scope: DirectoryScope, offset: number, sort?: DirectorySort): Promise<Directory> {
     const term = query.trim().replace(/^[@#]/, '')
     const hidden = [...this.hidden.values()].filter(item => !!item.archived === (scope === 'archived') &&
       (item.title + ' ' + item.name).toLowerCase().includes(term.toLowerCase()))
     if (scope === 'hidden' || scope === 'archived') return { users: [], rooms: hidden }
-    if (scope !== 'all') return this.browse(term, scope, offset)
+    if (scope !== 'all') return this.browse(term, scope, offset, sort)
     if (!term) return { users: [], rooms: [] }
     try {
       const match = await this.api.get('spotlight', { query: term, type: JSON.stringify({ users: true, rooms: true }) })
@@ -77,10 +78,10 @@ export class RoomDirectory {
     }
   }
 
-  private async browse(text: string, scope: Exclude<DirectoryScope, 'all' | 'hidden' | 'archived'>, offset: number) {
+  private async browse(text: string, scope: Exclude<DirectoryScope, 'all' | 'hidden' | 'archived'>, offset: number, sort?: DirectorySort) {
     const people = scope === 'users' || scope === 'external'
     const result = await this.api.get('directory', {
-      text: text || undefined, offset, count: 25, sort: JSON.stringify({ name: 1 }),
+      text: text || undefined, offset, count: 25, sort: JSON.stringify({ [sort?.field ?? 'name']: sort?.order ?? 1 }),
       type: people ? 'users' : scope, workspace: scope === 'external' ? 'external' : 'local',
     })
     const entries = rows(result.result)

@@ -14,7 +14,7 @@ import { useAndroidBack } from '@/platform/androidBack'
 const ExternalLogin = defineAsyncComponent(() => import('./ExternalLogin.vue'))
 const AccessPage = defineAsyncComponent(() => import('./AccessPage.vue'))
 const app = useClient()
-const page = ref<'external' | 'register' | 'forgot' | 'reset-password' | 'verify-email' | 'guest'>()
+const page = ref<'external' | 'register' | 'forgot' | 'resend' | 'reset-password' | 'verify-email' | 'guest'>()
 const link = shallowRef<EntryLink>()
 const note = ref<TextKey | ''>('')
 
@@ -181,6 +181,7 @@ onMounted(() => { if (props.relogin && url.value) void submit() })
       @click="password = ''; reveal = false; error = ''; page = 'external'">{{ t('accounts.external') }}</ActionButton>
     <div v-if="server && !secondFactor" class="alternatives">
       <ActionButton v-if="server.entry?.reset && server.loginForm" variant="link" :disabled="busy" @click="page = 'forgot'">{{ t('accounts.forgot') }}</ActionButton>
+      <ActionButton v-if="server.entry?.verify && server.loginForm" variant="link" :disabled="busy" @click="page = 'resend'">{{ t('accounts.resendVerification') }}</ActionButton>
       <ActionButton v-if="signup && !relogin" variant="link" :disabled="busy" @click="page = 'register'">{{ t(server.setup === 'pending' ? 'accounts.firstAdmin' : 'accounts.signup') }}</ActionButton>
       <ActionButton v-if="server.entry?.guest && !relogin" variant="link" :disabled="busy" @click="page = 'guest'">{{ t('accounts.readGuest') }}</ActionButton>
     </div>

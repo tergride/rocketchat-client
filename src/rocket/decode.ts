@@ -98,8 +98,9 @@ export function decodeServer(url: string, info: Json, settings: Json[]): Server 
     threadDefault: preference(options.get('Accounts_Default_User_Preferences_alsoSendThreadToChannel')),
     selfDM: options.get('Message_AllowDirectMessagesToYourself') !== false,
     directLimit: number(options.get('DirectMesssage_maxUsers')) || 1,
-    receipts: options.get('Message_Read_Receipt_Enabled') === true,
-    receiptDetails: options.get('Message_Read_Receipt_Store_Users') === true,
+    colorPreview: options.get('HexColorPreview_Enabled') !== false,
+    groupingSeconds: typeof options.get('Message_GroupingPeriod') === 'number' ? Math.max(0, number(options.get('Message_GroupingPeriod'))) : 300,
+    slackBridge: options.get('SlackBridge_Enabled') === true,
     translate: options.get('AutoTranslate_Enabled') === true,
     convertLongText: options.get('Message_AllowConvertLongMessagesToAttachment') === true,
     maxMessage: number(options.get('Message_MaxAllowedSize')),
@@ -250,7 +251,9 @@ export function decodeMessage(value: unknown, userId: string): Message {
   const location = object(data.location)
   const coordinates = array(location.coordinates)
   const type = string(data.t)
-  const encrypted = type !== 'rm' && (type === 'e2e' || data.e2e === 'pending' || data.e2e === 'done')
+  const first = object(array(data.attachments)[0])
+  const pin = type === 'message_pinned_e2e'
+  const encrypted = type !== 'rm' && (pin || type === 'e2e' || data.e2e === 'pending' || data.e2e === 'done')
   const removed = type === 'rm' ? 'all' : removedFiles(data)
   const reactions = Object.entries(object(data.reactions)).map(([code, entry]) => ({
     code, usernames: strings(object(entry).usernames),
@@ -265,15 +268,16 @@ export function decodeMessage(value: unknown, userId: string): Message {
     mentioned: type !== 'rm' && array(data.mentions).some(item => object(item)._id === userId),
     alias: string(data.alias).slice(0, 256) || undefined, private: data.private === true,
     editedAt: time(data.editedAt) || undefined, editor: string(object(data.editedBy).username) || undefined,
-    unread: typeof data.unread === 'boolean' ? data.unread : undefined,
+    groupable: data.groupable === false ? false : undefined,
+    editDescription: !encrypted && !removed && typeof first.description === 'string' ? first.description : undefined,
     translations: !encrypted && type !== 'rm' ? translations(data.translations) : undefined,
     edited: !!data.editedAt, pinned: data.pinned === true, encrypted,
-    ciphertext: encrypted ? data.content ?? data.msg : undefined,
+    ciphertext: pin ? first.content : encrypted ? data.content ?? data.msg : undefined,
     starred: data.starred === true || array(data.starred).some(item => object(item)._id === userId),
     eventType: !encrypted && type ? type : undefined,
     eventTarget: !encrypted && type && ['livechat-close', 'au', 'ru', 'ui', 'user-muted', 'user-unmuted', 'user-banned', 'user-unbanned', 'subscription-role-added', 'subscription-role-removed'].includes(type)
       ? (string(data.msg) || string(object(data.u2).username)).slice(0, 256) : undefined,
-    system: encrypted ? undefined : eventKey(type, string(data.msg)),
+    system: pin ? eventKey('message_pinned', '') : encrypted ? undefined : eventKey(type, string(data.msg)),
     discussionId: type === 'discussion-created' ? string(data.drid) || undefined : undefined,
     removedFiles: removed, reactions: type === 'rm' ? [] : reactions,
     attachments: encrypted ? [] : availableFiles(data, removed),

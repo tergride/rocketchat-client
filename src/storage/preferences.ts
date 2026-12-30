@@ -1,4 +1,7 @@
 import * as v from 'valibot'
+import { digest } from '../domain/digest'
+import { vault } from '../platform/vault'
+import { nativeRecords } from '../platform/records'
 import { languages } from '../i18n/catalog'
 import { accountDefaults, defaults, themes, type AccountSettings, type Preferences, type Rules } from '../domain/settings'
 
@@ -50,6 +53,24 @@ export function preferences(value: unknown, base = defaults()): Preferences {
 export function loadPreferences(mobile: boolean) {
   try { return preferences(JSON.parse(localStorage.getItem(preferencesKey) ?? 'null'), defaults(mobile)) }
   catch { return defaults(mobile) }
+}
+
+const preferencesSlot = () => digest('rcclient:v1:preferences')
+
+export async function restorePreferences() {
+  const slot = await preferencesSlot()
+  const raw = await vault.read(slot)
+  if (raw !== null) return preferences(JSON.parse(raw), defaults(true))
+  const value = loadPreferences(true)
+  await savePreferences(value)
+  return value
+}
+
+export async function savePreferences(value: Preferences) {
+  const raw = JSON.stringify({ ...value, version: 2 })
+  if (!nativeRecords) return localStorage.setItem(preferencesKey, raw)
+  await vault.write(await preferencesSlot(), raw)
+  try { localStorage.removeItem(preferencesKey) } catch { /* The vault now takes precedence. */ }
 }
 
 const base = accountDefaults()

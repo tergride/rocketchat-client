@@ -29,11 +29,14 @@ const discussion = kind === 'discussion'
 const team = kind === 'team'
 const child = kind === 'teamChannel'
 function canCreate(privateRoom: boolean) {
-  if (discussion) return !ws.server.readOnly && !!parent.value && ws.management.allowed('start-discussion', parent.value, true)
+  if (discussion) {
+    const sourceMessage = messageId ? ws.messages.find(m => m.id === messageId && m.rid === source.value) : undefined
+    return !ws.server.readOnly && !!parent.value && (!messageId || !!sourceMessage) && ws.management.canDiscuss(parent.value, sourceMessage?.author.id)
+  }
   const allowed = privateRoom ? 'create-p' : 'create-c'
   if (team && !ws.management.allowed('create-team', undefined, true)) return false
   const teamRoom = child && ws.state.rooms.find(room => room.teamMain && room.teamId === parent.value?.teamId)
-  if (child && !ws.management.allowed(privateRoom ? 'create-team-group' : 'create-team-channel', teamRoom || parent.value, true)) return false
+  if (child) return !!teamRoom && ws.management.allowed(privateRoom ? 'create-team-group' : 'create-team-channel', teamRoom, true)
   return ws.management.allowed(allowed, undefined, true)
 }
 const privateRoom = ref(discussion ? parent.value?.type !== 'c' : canCreate(true))

@@ -7,7 +7,7 @@ import RichSpans from './RichSpans.vue'
 
 const { text, ws } = defineProps<{ text: string; ws?: Workspace }>()
 const parts = computed(() => spans(text, t('common.quote'), {
-  katex: ws?.server.katex, useEmojis: ws?.account.preferences.useEmojis ?? true, convertAsciiEmoji: ws?.account.preferences.convertAsciiEmoji,
+  colors: ws?.server.colorPreview, katex: ws?.server.katex, useEmojis: ws?.account.preferences.useEmojis ?? true, convertAsciiEmoji: ws?.account.preferences.convertAsciiEmoji,
 }))
 const jumbo = computed(() => parts.value.every(p => p.type === 'text') && onlyEmoji(parts.value.map(p => p.value).join('')))
 </script>

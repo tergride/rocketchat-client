@@ -5,7 +5,7 @@ import { t } from '@/i18n'
 import type { Workspace } from '@/app/sessions/workspace'
 import type { SupportApi } from '@/domain/support/service'
 import { conditionTypes, newBehavior, newTrigger, validTrigger, type Trigger } from '@/domain/support/operations'
-import { ActionButton, CheckField, FormActions, IconButton, Notice, NumberField, SelectField, TextArea, TextField } from '@/ui/components'
+import { ActionButton, CheckField, FormActions, IconButton, Notice, SelectField, TextArea, TextField } from '@/ui/components'
 import { usePagedResults } from '@/ui/composables/usePagedResults'
 import WorkspaceResults from '@/ui/shared/WorkspaceResults.vue'
 import WorkspaceRow from '@/ui/shared/WorkspaceRow.vue'
@@ -17,7 +17,6 @@ const { items, total, busy, error, load, reset } = usePagedResults(ws, () => tru
 const rule = ref<Trigger>()
 const pending = ref<'save' | 'remove'>()
 const conditions = computed(() => conditionTypes.map(value => ({ value, label: t(`support.${value}`) })))
-const external = computed(() => rule.value?.actions.some(action => action.kind === 'use-external-service'))
 function select(item?: Trigger) {
   rule.value = item ? structuredClone(item) : newTrigger()
 }
@@ -29,7 +28,7 @@ function back(changed = false) {
 
 <template>
   <ConfirmOperation v-if="rule && pending" :ws="ws" :title="t(pending === 'save' ? 'common.save' : 'common.remove')" :target="rule.name"
-    :destructive="pending === 'remove'" :description="pending === 'save' ? t(external ? 'support.triggerExternal' : 'admin.affectsAll') : undefined"
+    :destructive="pending === 'remove'" :description="pending === 'save' ? t('admin.affectsAll') : undefined"
     :execute="() => pending === 'remove' ? operations.removeTrigger(rule!.id) : operations.saveTrigger(rule!)" @cancel="pending = undefined" @done="back(true)"/>
   <form v-else-if="rule" class="stack" @submit.prevent="validTrigger(rule) && (pending = 'save')">
     <TextField v-model="rule.name" :label="t('admin.resourceName')" required/>
@@ -49,25 +48,18 @@ function back(changed = false) {
     <h4 class="separator">{{ t('support.actions') }}</h4>
     <div class="stack" v-for="(action, index) in rule.actions" :key="index">
       <div class="toolbar">
-        <SelectField v-model="action.kind" :label="t('support.then')" :options="[
-          { value: 'send-message', label: t('support.send') }, { value: 'use-external-service', label: t('support.external') },
-        ]"/>
-        <IconButton v-if="rule.actions.length > 1" :label="t('support.dropAction')" @click="rule.actions.splice(index, 1)"><X/></IconButton>
+        <strong>{{ t(action.kind === 'send-message' ? 'support.send' : 'support.external') }}</strong>
+        <IconButton v-if="rule.actions.length > 1 || action.kind !== 'send-message'" :label="t('support.dropAction')" @click="rule.actions.splice(index, 1)"><X/></IconButton>
       </div>
-      <SelectField v-model="action.sender" :label="t('support.sender')" :options="[
-        { value: 'queue', label: t('support.queue') }, { value: 'custom', label: t('support.custom') },
-      ]"/>
-      <TextField v-if="action.sender === 'custom'" v-model="action.name" :label="t('support.senderName')" required/>
-      <label v-if="action.kind === 'send-message'" class="field">{{ t('support.message') }}
-        <TextArea v-model="action.text" :rows="3" :label="t('support.message')"/>
-      </label>
+      <Notice v-if="action.kind !== 'send-message'" tone="warning">{{ t('support.unavailableAction') }}</Notice>
       <template v-else>
-        <Notice tone="warning">{{ t('support.triggerExternal') }}</Notice>
-        <TextField v-model="action.target" type="url" autocomplete="off" :label="t('support.url')" required/>
-        <label class="field">{{ t('support.timeout') }}
-          <NumberField v-model="action.timeout" :min="0" :label="t('support.timeout')"/>
+        <SelectField v-model="action.sender" :label="t('support.sender')" :options="[
+          { value: 'queue', label: t('support.queue') }, { value: 'custom', label: t('support.custom') },
+        ]"/>
+        <TextField v-if="action.sender === 'custom'" v-model="action.name" :label="t('support.senderName')" required/>
+        <label class="field">{{ t('support.message') }}
+          <TextArea v-model="action.text" :rows="3" :label="t('support.message')"/>
         </label>
-        <TextField v-model="action.fallback" :label="t('support.fallbackMessage')"/>
       </template>
     </div>
     <ActionButton @click="rule.actions.push(newBehavior())"><Plus/>{{ t('support.addAction') }}</ActionButton>

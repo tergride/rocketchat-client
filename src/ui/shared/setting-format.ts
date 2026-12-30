@@ -17,7 +17,6 @@ const alerts = [
   'Language_setting_warning',
   'MCP_Alpha_Alert',
   'MCP_Extended_API_Alert',
-  'Message_Read_Receipt_Archive_Enabled_Alert',
   'OAuth_button_colors_alert',
   'Omnichannel_allow_force_close_conversations_alert',
   'Omnichannel_enable_department_removal_alert',

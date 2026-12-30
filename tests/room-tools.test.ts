@@ -156,19 +156,6 @@ it('batches missing original messages without following old addresses or showing
   } finally { vi.useRealTimers() }
 })
 
-it('decodes read receipts for the watched room and rejects malformed thread or date payloads', () => {
-  const event = (payload: unknown, key = 'general/messagesRead') => decodeEvent({
-    collection: 'stream-notify-room', fields: { eventName: key, args: [payload] },
-  }, 'me', 'general')
-  const good = { until: { $date: 1000 }, tmid: 'thread' }
-  expect(event(good)).toEqual({ kind: 'messages-read', rid: 'general', thread: 'thread', until: 1000 })
-  expect(event(good, 'other/messagesRead')).toBeUndefined()
-  expect(event(good, 'general/messagesRead/other')).toBeUndefined()
-  for (const bad of [{ until: -1 }, { until: {} }, { ...good, tmid: 12 }, { ...good, rid: 'other' }]) {
-    expect(event(bad)).toBeUndefined()
-  }
-})
-
 it('matches language tags on messages, quotes, files and cards without changing the source', () => {
   const data = {
     _id: 'one', rid: 'room', u: { _id: 'user' }, msg: 'Original', ts: 1000,

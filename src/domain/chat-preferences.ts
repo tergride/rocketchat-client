@@ -15,9 +15,9 @@ export interface ChatPreferences {
   highlights: string[]
   dontAskAgainList: { action: string; label: string }[]
   featuresPreview: { name: string; value: boolean }[]
-  desktopNotifications: 'all' | 'mentions' | 'nothing'
-  pushNotifications: 'all' | 'mentions' | 'nothing'
-  emailNotificationMode: 'mentions' | 'nothing'
+  desktopNotifications: 'all' | 'mentions' | 'nothing' | 'default'
+  pushNotifications: 'all' | 'mentions' | 'nothing' | 'default'
+  emailNotificationMode: 'mentions' | 'nothing' | 'default'
   masterVolume: number
   notificationsSoundVolume: number
   desktopNotificationRequireInteraction: boolean

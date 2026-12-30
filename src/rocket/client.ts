@@ -14,7 +14,7 @@ import { RoleDirectory } from './role-directory'
 import { RoomToolsApi } from './room-tools'
 import { OwnProfileApi } from './profile'
 import { features } from './features'
-import type { AssetLoad, Auth, Client, Collection, DirectoryScope, FileFilter, HistoryPage, HistoryQuery, Message, Outgoing, Page, Presence, RelatedKind, Room, RoomCreation, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
+import type { AssetLoad, Auth, Client, Collection, DirectoryScope, DirectorySort, FileFilter, HistoryPage, HistoryQuery, Message, Outgoing, Page, Presence, RelatedKind, Room, RoomCreation, Server, ThreadFilter, ThreadPreference, User } from '../domain/model'
 import { array, decodeCustomEmojis, decodeMe, decodeMessage, decodeMessages, decodeRooms, decodeServer, decodeUser, object, preference, required, rows, string, time, type Json } from './decode'
 import { attachmentMode, newId } from '../domain/history'
 import { sharedMentions } from '../domain/mentions'
@@ -32,7 +32,7 @@ const publicKeys = [
   'Show_Setup_Wizard', 'Accounts_AllowAnonymousRead', 'Accounts_RegistrationForm', 'Accounts_ManuallyApproveNewUsers',
   'Accounts_RequireNameForSignUp', 'Accounts_RequirePasswordConfirmation', 'Accounts_PasswordReset', 'Accounts_EmailVerification',
   ...preferenceSettings, 'Accounts_AllowFeaturePreview', 'UI_DisplayRoles', 'UI_Use_Real_Name', 'Katex_Enabled', 'Katex_Parenthesis_Syntax', 'Katex_Dollar_Syntax',
-  'Hide_System_Messages', 'RetentionPolicy_Enabled', 'Message_Read_Receipt_Enabled', 'Message_Read_Receipt_Store_Users',
+  'Hide_System_Messages', 'RetentionPolicy_Enabled', 'Message_GroupingPeriod', 'HexColorPreview_Enabled', 'SlackBridge_Enabled',
   'AutoTranslate_Enabled',
   'Livechat_request_comment_when_closing_conversation', 'Livechat_transcript_send_always',
   'Livechat_enable_business_hours', 'Omnichannel_enable_department_removal', 'Livechat_enabled', 'Accounts_StatusVisibility_Admin_Enabled', 'Accounts_UserStatus_Enabled',
@@ -45,7 +45,7 @@ const publicKeys = [
   'E2E_Enable', 'E2E_Enabled_Default_PrivateRooms', 'E2E_Force_Encryption_For_Private_Rooms', 'E2E_Enable_Encrypt_Files',
   'E2E_Allow_Unencrypted_Messages', 'E2E_Enabled_Mentions',
 ]
-const apiGroup = (room: Room) => ({ c: 'channels', p: 'groups', d: 'dm', l: 'channels' })[room.type]
+const apiGroup = (room: Pick<Room, 'type'>) => ({ c: 'channels', p: 'groups', d: 'dm', l: 'channels' })[room.type]
 const iso = (value: number) => new Date(value).toISOString()
 const segment = encodeURIComponent
 const more = (data: Json, length: number, offset = 0) =>
@@ -122,7 +122,15 @@ export class RocketClient implements Client {
   async presets() {
     if (this.statusList && this.statusList.expires > Date.now()) return this.statusList.items
     const { Statuses } = await import('./admin/statuses')
-    const { items } = await new Statuses(this.api, () => undefined).list('', 0)
+    const source = new Statuses(this.api, () => undefined)
+    const items: import('../domain/admin/statuses').Preset[] = []
+    for (let offset = 0; ; ) {
+      const page = await source.list('', offset)
+      items.push(...page.items)
+      const received = page.scanned ?? page.items.length
+      offset += received
+      if (!received || offset >= page.total) break
+    }
     this.statusList = { expires: Date.now() + 120000, items }
     return items
   }
@@ -207,7 +215,7 @@ export class RocketClient implements Client {
     return Promise.all(decodeMessages(data, this.auth.userId, rid).map(message => this.encryption.read(message)))
   }
 
-  async history(room: Room, before?: number, offset?: number): Promise<Page> {
+  async history(room: Pick<Room, 'id' | 'type'>, before?: number, offset?: number): Promise<Page> {
     const data = await this.api.get(apiGroup(room) + '.history', {
       roomId: room.id, count: pageSize, latest: before ? iso(before) : undefined,
       inclusive: !!before, offset, showThreadMessages: !!this.chatPreferences?.showThreadsInMainChannel,
@@ -248,10 +256,14 @@ export class RocketClient implements Client {
     }
   }
 
-  private message(data: Json, rid?: string, id?: string): Promise<Message> {
+  private checkedMessage(data: Json, rid?: string, id?: string): Message {
     const message = decodeMessage(data.message, this.auth.userId)
     if (rid && message.rid !== rid || id && message.id !== id) throw new ClientError('invalid')
-    return this.encryption.read(message)
+    return message
+  }
+
+  private message(data: Json, rid?: string, id?: string): Promise<Message> {
+    return this.encryption.read(this.checkedMessage(data, rid, id))
   }
 
   async get(id: string) {
@@ -315,7 +327,7 @@ export class RocketClient implements Client {
       ? { t: 'e2e', e2e: 'pending', content: await this.encryption.seal(item.rid, { msg: item.text }),
           ...this.mentionFields(item.text, item.shareMentions) }
       : { msg: item.text }
-    const message = { _id: item.id, rid: item.rid, ...thread, ...fields, ...(this.server.receipts && { unread: true }) }
+    const message = { _id: item.id, rid: item.rid, ...thread, ...fields }
     return this.message(await this.api.post('chat.sendMessage', { message }), item.rid, item.id)
   }
 
@@ -346,9 +358,12 @@ export class RocketClient implements Client {
   asset(path: string, limit: number, load?: AssetLoad) { return this.api.asset(path, limit, load) }
 
   async edit(rid: string, id: string, text: string, encrypted?: boolean, shareMentions?: boolean) {
-    const fields = this.encryption.secure(rid, encrypted)
-      ? { content: await this.encryption.seal(rid, { msg: text }), ...this.mentionFields(text, shareMentions, true) }
-      : { text }
+    const fields: Json = {}
+    if (this.encryption.secure(rid, encrypted)) {
+      const current = this.checkedMessage(await this.api.get('chat.getMessage', { msgId: id }), rid, id)
+      fields.content = await this.encryption.edit(current, text)
+      Object.assign(fields, this.mentionFields(text, shareMentions, true))
+    } else fields.text = text
     return this.message(await this.api.post('chat.update', { roomId: rid, msgId: id, ...fields }), rid, id)
   }
 
@@ -484,8 +499,8 @@ export class RocketClient implements Client {
     return required(message._id || data._id)
   }
 
-  find(query: string, scope: DirectoryScope = 'all', offset = 0) {
-    return this.directory.find(query, scope, offset)
+  find(query: string, scope: DirectoryScope = 'all', offset = 0, sort?: DirectorySort) {
+    return this.directory.find(query, scope, offset, sort)
   }
 
   roomParent(room: Room) { return this.directory.parent(room) }
@@ -586,21 +601,6 @@ export class RocketClient implements Client {
       const title = string(row.fname) || string(row.name)
       return id && title && (row.t === 'c' || row.t === 'p') && !row.archived && !row.prid && !row.federated ? [{ id, title }] : []
     })
-  }
-
-  async commands() {
-    const commands = new Set<string>()
-    for (let offset = 0; offset < 1000;) {
-      const result = await this.api.get('commands.list', { count: 100, offset })
-      const page = rows(result.commands)
-      for (const item of page) {
-        const name = string(item.command)
-        if (!item.clientOnly && /^[\w.-]{1,64}$/.test(name)) commands.add(name)
-      }
-      offset += page.length
-      if (!page.length || typeof result.total !== 'number' || offset >= result.total) break
-    }
-    return [...commands]
   }
 
   async runCommand(rid: string, command: string, params: string, thread?: string) {

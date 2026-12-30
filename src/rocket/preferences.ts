@@ -17,9 +17,9 @@ export function decodePreferences(values: Record<string, unknown>, defaults: Cha
     } else if (key === 'highlights') {
       if (Array.isArray(value)) result.highlights = [...new Set(value.filter((s): s is string => typeof s === 'string' && !!s.trim() && s.length <= 256))].slice(0, 100)
     } else if (key === 'desktopNotifications' || key === 'pushNotifications') {
-      if (value === 'all' || value === 'mentions' || value === 'nothing') result[key] = value
+      if (value === 'all' || value === 'mentions' || value === 'nothing' || value === 'default') result[key] = value
     } else if (key === 'emailNotificationMode') {
-      if (value === 'mentions' || value === 'nothing') result[key] = value
+      if (value === 'mentions' || value === 'nothing' || value === 'default') result[key] = value
     } else if (key === 'masterVolume' || key === 'notificationsSoundVolume') {
       if (typeof value === 'number' && value >= 0 && value <= 100) result[key] = Math.round(value)
     } else if (key === 'idleTimeLimit') {

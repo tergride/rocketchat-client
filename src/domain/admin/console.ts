@@ -34,6 +34,9 @@ export type Statistics = {
 
 export type UserFilter = 'all' | 'active' | 'pending' | 'deactivated'
 export type AdminUser = {
+  bio?: string
+  nickname?: string
+  customFields?: Record<string, string>
   id: string
   name: string
   username: string
@@ -47,7 +50,7 @@ export type AdminUser = {
   required: boolean
   reason: string
 }
-export type UserFields = Partial<Pick<AdminUser, 'username' | 'name' | 'email' | 'verified'>> & {
+export type UserFields = Partial<Pick<AdminUser, 'username' | 'name' | 'email' | 'verified' | 'bio' | 'nickname' | 'customFields'>> & {
   password?: string
   temporaryPassword?: { recipient: string; previousEmail?: string }
   requirePasswordChange?: boolean
@@ -72,6 +75,8 @@ export interface Administration {
   users(search: string, filter: UserFilter, role: string, offset: number): Promise<AdminPage<AdminUser>>
   account(id: string): Promise<AdminUser>
   smtpConfigured(): Promise<boolean>
+  inviteByEmail(emails: string[]): Promise<void>
+  setAvatar(userId: string, file: File): Promise<void>
   saveUser(id: string, fields: UserFields, verification?: Verification): Promise<void>
   act(user: AdminUser, action: UserAction, verification?: Verification): Promise<void>
 }

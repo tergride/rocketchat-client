@@ -16,6 +16,7 @@ export const inviteDurations = [1, 7, 15, 30, 0]
 export const inviteLimits = [1, 5, 10, 25, 50, 100, 0]
 
 export interface MemberApi {
+  isMember(roomId: string, userId: string): Promise<boolean>
   details(person: Pick<User, 'id' | 'username'>): Promise<UserDetails>
   perform(room: Room, userId: string, action: MemberAction, enable: boolean, reason?: string, channels?: string[]): Promise<void>
   inviteLink(rid: string, days: number, maxUses: number): Promise<string>
@@ -42,7 +43,7 @@ export function memberActions(room: Room, user: User, target: User, allowed: (pe
       if (allowed('set-' + role)) actions.push(role)
     }
     if (allowed('mute-user')) actions.push('mute')
-    if (room.teamMain ? allowed('edit-team-member') : allowed('remove-user') || allowed('kick-user-from-any-' + room.type + '-room')) actions.push('remove')
+    if (room.teamMain ? allowed('edit-team-member') : allowed('remove-user')) actions.push('remove')
     if (allowed('ban-user')) actions.push('ban')
   }
   actions.push('report')

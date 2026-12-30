@@ -33,8 +33,6 @@ export interface OnlineRegistration {
 
 export interface Registration {
   online(resend: boolean): Promise<OnlineRegistration>
-  offline(): Promise<string>
-  applyOffline(token: string): Promise<void>
 }
 
 export interface SetupApi {

@@ -179,7 +179,7 @@ async function leave() {
               @select="ws.rooms.read(room, !!room.unread || room.alert)"><CheckCheck v-if="room.unread || room.alert"/><CircleDot v-else/> {{ room.unread || room.alert ? t('rooms.markRead') : t('rooms.markUnread') }}</MenuItem>
             <MenuSeparator v-if="room.type !== 'l'"/>
             <MenuItem v-if="ws.management.canPrune" danger :disabled="!ws.online" @select="toggle('prune')"><Eraser/> {{ t('rooms.prune') }}</MenuItem>
-            <MenuItem v-if="room.type !== 'l'" danger :disabled="!ws.online" @select="room.type === 'd' ? app.hideRoom(room) : leaving = true"><LogOut/> {{ room.type === 'd' ? t('rooms.hideChat') : room.teamMain ? t('rooms.leaveTeam') : t('rooms.leaveRoom') }}</MenuItem>
+            <MenuItem v-if="ws.management.canLeave(room)" danger :disabled="!ws.online" @select="room.type === 'd' ? app.hideRoom(room) : leaving = true"><LogOut/> {{ room.type === 'd' ? t('rooms.hideChat') : room.teamMain ? t('rooms.leaveTeam') : t('rooms.leaveRoom') }}</MenuItem>
           </Menu>
         </div>
       </header>

@@ -3,6 +3,7 @@
   "windows": ["main"],
   "platforms": ["android"],
   "permissions": [
+    "allow-device-records",
     "allow-device-status",
     "allow-device-background",
     "allow-device-video-fullscreen",

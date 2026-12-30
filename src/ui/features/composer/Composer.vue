@@ -43,9 +43,8 @@ const quoted = computed(() => quoteIds.value.map(id => {
 const mirror = ref(initial?.mirror ?? props.ws.composition.mirror(props.thread))
 const recipient = ref('')
 const command = ref<{ name: string; params: string; run: boolean }>()
-const extraCommands = ref<string[]>([])
 const emojiSuggestions = ref<string[]>([])
-const shortcuts = computed(() => [...new Set([...localCommands, ...room.value?.encrypted ? [] : [...builtInCommands, ...extraCommands.value]])])
+const shortcuts = computed(() => [...new Set([...localCommands, ...room.value?.encrypted ? [] : [...builtInCommands, ...(props.ws.server.slackBridge ? ['slackbridge-import'] : [])]])])
 const files = ref<ComposedFile[]>([])
 const asFile = ref(false)
 const formatting = ref(false)
@@ -169,10 +168,7 @@ watch([mentions, mentionPrefix], async ([term, prefix], _, cleanup) => {
   cleanup(() => { active = false })
   emojiSuggestions.value = []
   if (term === undefined) return
-  if (prefix === '/') {
-    const commands = await props.ws.composition.commands()
-    if (active) extraCommands.value = commands
-  } else if (term && prefix.endsWith(':') && props.ws.online) {
+  if (term && prefix.endsWith(':') && props.ws.online) {
     const codes = await props.ws.emojis.search(term)
     if (active) emojiSuggestions.value = codes
   }
@@ -280,7 +276,6 @@ async function submit(action?: 'literal' | 'run' | 'file') {
   if (parsed && !parsed.expanded && !action) {
     if (parsed.name === 'open') return openByName(parsed.params)
     if (parsed.name === 'help' && !parsed.params) { app.dialog('shortcuts'); return }
-    if (!room.value?.encrypted && ws.online) extraCommands.value = await ws.composition.commands()
     if (disposed || busy.value || disabled.value || submitted !== text.value) return
     command.value = { ...parsed, run: !room.value?.encrypted && shortcuts.value.includes(parsed.name) &&
       !localCommands.includes(parsed.name) && !files.value.length && !quoteIds.value.length && ws.online }
@@ -314,11 +309,9 @@ async function submit(action?: 'literal' | 'run' | 'file') {
     if (parsed && action === 'run') {
       await ws.composition.execute(parsed.name, parsed.params, props.thread)
     } else if (quickReaction) {
-      const target = ws.messages.findLast(message => !message.system && (props.thread ? message.thread === props.thread : ws.feeds.includes(message)))
+      const target = ws.messages.findLast(message => !message.system && (props.thread ? message.thread === props.thread : !message.thread))
       if (!target || !ws.online) { app.notice('chat.noReactionTarget'); return }
-      if (!target.reactions.some(r => r.code === quickReaction && r.usernames.includes(ws.user.username))) {
-        await ws.actions.react(target, quickReaction)
-      }
+      await ws.actions.react(target, quickReaction)
       if (disposed) return
       ws.composition.updateDraft({ text: '' }, props.thread)
     } else {

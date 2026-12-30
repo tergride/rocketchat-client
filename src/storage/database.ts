@@ -8,6 +8,8 @@ import { checkSpace, eviction, summarize, type EntryKind, type Metadata } from '
 import type { DeliveredNotice } from '../domain/notices'
 import { digest } from '../domain/digest'
 import { seal, unseal, type Sealed } from './secure'
+import { nativeRecords } from '../platform/records'
+import { AndroidRecords, type Write } from './android'
 
 interface Schema extends DBSchema {
   registry: { key: string; value: string }
@@ -34,7 +36,6 @@ function open(name: string) {
 }
 
 type Database = Awaited<ReturnType<typeof open>>
-type Write = { meta: Metadata; body: Sealed | Blob }
 type Filter = 'history' | 'media' | MediaKind | 'account'
 export type HistoryKey = Pick<Metadata, 'time' | 'id'>
 export interface ReadingPosition { mid: string; top: number; thread?: string; range?: HistoryRange }
@@ -51,6 +52,7 @@ export interface RoomSync {
 }
 export interface SavedDraft { key: string; draft: Draft }
 const address = (account: string, type: EntryKind, key: string) => JSON.stringify([account, type, key])
+const isMedia = (id: string) => JSON.parse(id)[1] === 'media'
 const blocked = () => new ClientError('storage', 'errors.saveData')
 
 async function space(): Promise<number | undefined> {
@@ -62,7 +64,45 @@ export class DeviceStorage {
   private connection?: Promise<Database>
   private pending: Promise<unknown> = Promise.resolve()
 
+  private readonly native = nativeRecords ? new AndroidRecords(
+    async () => ({ registry: await (await this.db()).get('registry', 'accounts'), rows: this.legacyRows() }),
+    () => this.clearLegacy(),
+  ) : undefined
+
   constructor(private readonly name = 'rcclient-v1') {}
+
+  private async *legacyRows(): AsyncIterable<Write[]> {
+    const db = await this.db()
+    let after: string | undefined
+    while (true) {
+      const page: Metadata[] = await db.getAll('meta', after ? IDBKeyRange.lowerBound(after, true) : undefined, 100)
+      if (!page.length) return
+      after = page.at(-1)!.id
+      const rows = page.filter(meta => meta.kind !== 'media')
+      const tx = db.transaction('body')
+      const writes = await Promise.all(rows.map(async meta => {
+        const body = await tx.store.get(meta.id)
+        if (!body) throw blocked()
+        return { meta, body }
+      }))
+      await tx.done
+      yield writes
+    }
+  }
+
+  private async clearLegacy() {
+    const tx = (await this.db()).transaction(['registry', 'meta', 'body'], 'readwrite')
+    await tx.objectStore('registry').delete('accounts')
+    let cursor = await tx.objectStore('meta').openCursor()
+    while (cursor) {
+      if (cursor.value.kind !== 'media') {
+        await tx.objectStore('body').delete(cursor.primaryKey)
+        await cursor.delete()
+      }
+      cursor = await cursor.continue()
+    }
+    await tx.done
+  }
 
   private db() {
     this.connection ??= open(this.name)
@@ -87,11 +127,13 @@ export class DeviceStorage {
   }
 
   async registry() {
+    if (this.native) return this.native.registry()
     return (await this.db()).get('registry', 'accounts')
   }
 
   saveRegistry(value: string) {
     return this.serial(async () => {
+      if (this.native) return this.native.saveRegistry(value)
       const tx = (await this.db()).transaction('registry', 'readwrite', { durability: 'strict' })
       await Promise.all([tx.store.put(value, 'accounts'), tx.done])
     })
@@ -107,6 +149,11 @@ export class DeviceStorage {
   }
 
   async entries(account?: string) {
+    if (this.native) {
+      const durable = await this.native.list({ account })
+      const media = await this.db().then(db => db.getAllFromIndex('meta', 'kind', 'media')).catch(() => [])
+      return durable.concat(account ? media.filter(item => item.account === account) : media)
+    }
     const db = await this.db()
     return account ? db.getAllFromIndex('meta', 'account', account) : db.getAll('meta')
   }
@@ -115,6 +162,11 @@ export class DeviceStorage {
 
   pendingWork(account: string) {
     return this.serial(async () => {
+      if (this.native) {
+        const drafts = await this.native.list({ account, kind: 'draft' }, 1)
+        const posts = await this.native.list({ account, kind: 'post' }, 1)
+        return { drafts: !!drafts.length, posts: !!posts.length }
+      }
       const db = await this.db()
       const count = (kind: 'draft' | 'post') => db.countFromIndex('meta', 'group', address(account, kind, ''))
       const [drafts, posts] = await Promise.all([count('draft'), count('post')])
@@ -122,14 +174,25 @@ export class DeviceStorage {
     })
   }
 
-  async group(key: string) { return (await this.db()).getAllFromIndex('meta', 'group', key) }
+  async group(key: string) {
+    if (this.native && !isMedia(key)) return this.native.list({ group: key })
+    return (await this.db()).getAllFromIndex('meta', 'group', key)
+  }
   async syncEntries(account: string) {
+    if (this.native) return this.native.list({ kind: 'sync', account })
     // Checkpoints are grouped by room. Read only their metadata before opening this account's records.
     const entries = await (await this.db()).getAllFromIndex('meta', 'kind', 'sync')
     return entries.filter(row => row.account === account)
   }
 
   async historyPage(group: string, before?: HistoryKey, count = 160) {
+    if (this.native) {
+      const rows = await this.native.list({ group, history: true, before }, count + 1)
+      const more = rows.length > count
+      if (more) rows.pop()
+      const last = rows.at(-1)
+      return { rows, next: last && more ? { time: last.time, id: last.id } : undefined }
+    }
     const db = await this.db()
     const tx = db.transaction('meta')
     // Exclude the exact previous key, including its id when timestamps coincide.
@@ -147,9 +210,13 @@ export class DeviceStorage {
     return { rows, next }
   }
 
-  async get(id: string) { return (await this.db()).get('body', id) }
+  async get(id: string) {
+    if (this.native && !isMedia(id)) return (await this.native.read([id]))[0]
+    return (await this.db()).get('body', id)
+  }
 
   async batch(rows: Metadata[]) {
+    if (this.native) return this.native.read(rows.map(row => row.id))
     const tx = (await this.db()).transaction('body')
     const reads = rows.map(row => tx.store.get(row.id))
     const [values] = await Promise.all([Promise.all(reads), tx.done])
@@ -158,8 +225,20 @@ export class DeviceStorage {
 
   async commit(put: Write[], remove: string[] = [], outboxLimit?: number) {
     if (!put.length && !remove.length) return
-    const db = await this.db()
     const copies = put.filter(write => write.meta.kind === 'copy')
+    if (this.native) {
+      if (copies.length) {
+        const used = (await this.native.list({ kind: 'copy' })).reduce((n, item) => n + item.bytes, 0)
+        checkSpace(copies.reduce((sum, item) => sum + item.meta.bytes, 0), used, outboxLimit ?? 0, await this.native.space())
+      }
+      const durable = put.filter(item => item.meta.kind !== 'media')
+      const deleted = remove.filter(id => !isMedia(id))
+      if (durable.length || deleted.length) await this.native.commit(durable, deleted)
+      put = put.filter(item => item.meta.kind === 'media')
+      remove = remove.filter(isMedia)
+      if (!put.length && !remove.length) return
+    }
+    const db = await this.db()
     const free = copies.length ? await space() : undefined
     const tx = db.transaction(['meta', 'body'], 'readwrite')
     const meta = tx.objectStore('meta')
@@ -203,7 +282,7 @@ export class DeviceStorage {
         return row.kind === 'media' && (filter === 'media' || row.media === filter)
       })
       await this.commit([], removed.map(item => item.id))
-      if (account && filter === 'account') await (await this.db()).delete('previewKeys', account)
+      if (!this.native && account && filter === 'account') await (await this.db()).delete('previewKeys', account)
     })
   }
 }
