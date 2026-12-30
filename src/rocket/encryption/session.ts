@@ -1,6 +1,6 @@
 import type { Encryption, Message, Room } from '../../domain/model'
 import { digest } from '../../domain/digest'
-import { array, availableFiles, decodeFile, object, required, rows, string, type Json } from '../decode'
+import { array, availableFiles, decodeFile, decodeQuotes, object, required, rows, string, type Json } from '../decode'
 import type { Transport } from '../transport'
 import {
   createIdentity, createSession, decryptContent, encryptContent, encryptionError, protectPrivateKey,
@@ -301,8 +301,24 @@ export class Keychain implements Encryption {
     return required
   }
 
+  canResetRoomKey(rid: string) {
+    const record = this.records.get(rid)
+    return !!(this.identity && record?.encrypted && record.kid && !this.keys.has(rid) && !this.pending.has(rid))
+  }
+
+  async resetRoomKey(rid: string) {
+    const identity = this.identity
+    const record = this.records.get(rid)
+    if (!identity || !record || !this.canResetRoomKey(rid)) throw modeChanged()
+    const next = await createSession()
+    const e2eKey = await wrapSession(next, identity.publicKey)
+    if (identity !== this.identity || record !== this.records.get(rid) || !this.canResetRoomKey(rid)) throw modeChanged()
+    // Only reconciliation can promote the key after the server has replaced the subscription.
+    await this.api.post('e2e.resetRoomKey', { rid, e2eKeyId: next.kid, e2eKey })
+  }
+
   async setEnabled(room: Room, value: boolean) {
-    if (room.type === 'c' || room.federated || room.archived) throw modeChanged()
+    if (room.type === 'c' || room.type === 'l' || room.federated || room.archived) throw modeChanged()
     if (!this.identity) throw needKey()
     if (room.encrypted === value) return
     const response = await this.api.post('rooms.saveRoomSettings', { rid: room.id, encrypted: value })
@@ -342,7 +358,7 @@ export class Keychain implements Encryption {
       const content = await decryptContent(keys.all, message.ciphertext)
       if (this.keys.get(message.rid) !== keys) return message
       return { ...message, unlocked: true, text: string(content.msg) || string(content.text),
-        attachments: availableFiles(content, message.removedFiles) }
+        attachments: availableFiles(content, message.removedFiles), quotes: decodeQuotes(content) }
     } catch { return message }
   }
 }

@@ -13,6 +13,79 @@ function setup(client: Pick<Client, 'changes' | 'history' | 'historyContext' | '
 }
 
 describe('room history synchronization', () => {
+  it('coalesces missing message hints and never reads a removed room or requests an already delivered message', async () => {
+    vi.useFakeTimers()
+    try {
+      const first = message('early')
+      const missed = message('gap', { time: 2000 })
+      const last = message('live', { time: 3000 })
+      const history = vi.fn(async () => ({ messages: [first], more: false }))
+      const changes = vi.fn(async () => ({ updated: [missed], deleted: [] }))
+      const { feeds, active } = setup({ history, changes })
+      await feeds.refresh(active.id)
+      feeds.expectMessage(active.id, first)
+      expect(feeds.awaitingMessage(active.id)).toBe(false)
+      feeds.expectMessage(active.id, missed)
+      feeds.expectMessage(active.id, missed)
+      feeds.expectMessage(active.id, last)
+      await feeds.apply(active.id, { updated: [last], deleted: [] })
+      expect(feeds.awaitingMessage(active.id)).toBe(true)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(changes).toHaveBeenCalledTimes(1)
+      expect(feeds.get(active.id).map(item => item.id)).toEqual(['early', 'gap', 'live'])
+      expect(feeds.awaitingMessage(active.id)).toBe(false)
+      feeds.expectMessage(active.id, { id: '', time: 4000 })
+      await feeds.apply(active.id, { updated: [message('next', { time: 4000 })], deleted: [] })
+      await vi.advanceTimersByTimeAsync(500)
+      feeds.expectMessage(active.id, { id: 'later', time: 5000 })
+      feeds.reset(active.id)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(changes).toHaveBeenCalledTimes(1)
+      expect(history).toHaveBeenCalledTimes(1)
+      feeds.stop()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('checks a missing ID overtaken by a newer live message but ignores history before the sync window', async () => {
+    vi.useFakeTimers()
+    try {
+      const first = message('first')
+      const missed = message('missed', { time: 4000 })
+      const newer = message('newer', { time: 5000 })
+      const history = vi.fn(async () => ({ messages: [first], more: false }))
+      const changes = vi.fn(async () => ({ updated: [newer, missed], deleted: [] }))
+      const { feeds, active } = setup({ history, changes, serverTime: () => 8000 })
+      await feeds.refresh(active.id)
+      await feeds.apply(active.id, { updated: [newer], deleted: [] })
+      feeds.expectMessage(active.id, { id: 'outside', time: 2000 })
+      expect(feeds.awaitingMessage(active.id)).toBe(false)
+      feeds.expectMessage(active.id, missed)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(changes).toHaveBeenCalledOnce()
+      expect(feeds.get(active.id).map(item => item.id)).toEqual(['first', 'missed', 'newer'])
+      feeds.stop()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('scopes temporary messages to the active session without changing stored history', () => {
+    const { feeds, active } = setup({ history: vi.fn(), changes: vi.fn() })
+    const post = message('post')
+    feeds.messages.set(active.id, [post])
+    feeds.showTemporary(message('wrong', { private: true, rid: 'lost' }))
+    feeds.showTemporary(message('public'))
+    feeds.showTemporary(message('post', { private: true, text: 'collision' }))
+    const hint = message('notice', { private: true, time: 2000 })
+    feeds.showTemporary(hint)
+    expect(feeds.timeline(active.id)).toEqual([post, hint])
+    expect(feeds.get(active.id)).toEqual([post])
+    expect(feeds.timeline('lost')).toEqual([])
+    feeds.dismissTemporary(active.id, hint.id)
+    expect(feeds.timeline(active.id)).toEqual([post])
+    feeds.showTemporary(hint)
+    feeds.reset(active.id)
+    expect(feeds.timeline(active.id)).toEqual([])
+  })
+
   it('continues the pending pass across frequent polling and stops work after a purge', async () => {
     vi.useFakeTimers()
     try {
@@ -31,15 +104,29 @@ describe('room history synchronization', () => {
       }
       for (let i = 0; i < 6; i++) {
         feeds.background()
-        await vi.advanceTimersByTimeAsync(400)
+        await vi.advanceTimersByTimeAsync(6000)
+        if (!i) expect(visited.filter(id => id !== 'current')).toEqual(['unread'])
       }
       expect(visited.filter(id => id !== 'current').slice(0, 3)).toEqual(['unread', 'recent', 'old'])
       expect(visited).not.toContain('never')
       feeds.clear()
       const size = visited.length
-      await vi.advanceTimersByTimeAsync(5000)
+      await vi.advanceTimersByTimeAsync(30000)
       expect(visited).toHaveLength(size)
     } finally { vi.useRealTimers() }
+  })
+
+  it('revalidates legacy thumbnail pairs once and preserves same-name originals returned by the server', async () => {
+    const file = (id: string) => ({ id, kind: 'image' as const, type: 'image/png', name: 'same.png', size: 12, url: '/' + id })
+    const fresh = message('photo', { attachments: [file('a'), file('b')] })
+    const history = vi.fn(async () => ({ messages: [fresh], more: false }))
+    const { feeds, active } = setup({ history, changes: async () => ({ updated: [], deleted: [] }) })
+    feeds.messages.set(active.id, [message('photo', { attachments: [file('a'), file('thumb'), file('b')] })])
+    feeds.sync.set(active.id, { rid: active.id, viewed: 1000, since: 1200, more: false, oldest: 1000 })
+    await feeds.refresh(active.id)
+    await feeds.refresh(active.id)
+    expect(history).toHaveBeenCalledTimes(1)
+    expect(feeds.get(active.id)[0]?.attachments).toEqual(fresh.attachments)
   })
 
   it('paginates the contiguous window independently of older search hits and edits', async () => {

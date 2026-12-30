@@ -22,9 +22,6 @@ pub struct Notice {
 }
 
 fn group(account: &str) -> Result<String, Failure> {
-    if account == "demo" {
-        return Ok(account.to_owned());
-    }
     if account.len() != 64
         || !account
             .bytes()
@@ -102,11 +99,27 @@ pub fn device_notify(
 }
 
 #[tauri::command]
-pub fn device_clear_notices(app: tauri::AppHandle, account: String) -> Result<(), Failure> {
+pub fn device_clear_notices(
+    app: tauri::AppHandle,
+    account: String,
+    ids: Option<Vec<i32>>,
+) -> Result<(), Failure> {
     let group = HSTRING::from(group(&account)?);
     let id = HSTRING::from(&app.config().identifier);
-    ToastNotificationManager::History()
-        .and_then(|history| history.RemoveGroupWithId(&group, &id))
+    let history = ToastNotificationManager::History().map_err(|_| "notification-error")?;
+    if let Some(tags) = ids {
+        if tags.len() > 256 || tags.iter().any(|tag| *tag < 2) {
+            return Err("invalid-notification");
+        }
+        for tag in tags {
+            history
+                .RemoveGroupedTagWithId(&HSTRING::from(tag.to_string()), &group, &id)
+                .map_err(|_| "notification-error")?;
+        }
+        return Ok(());
+    }
+    history
+        .RemoveGroupWithId(&group, &id)
         .map_err(|_| "notification-error")
 }
 
@@ -122,12 +135,13 @@ mod tests {
         assert!(group(&key[..24]).is_err());
         assert!(group(&("a".repeat(63) + "!")).is_err());
         assert!(group("").is_err());
+        assert!(group("demo").is_err());
     }
 
     #[test]
     fn toast_text_is_not_markup() {
         let notice = Notice {
-            account: "demo".into(),
+            account: "01".repeat(32),
             id: 2,
             silent: true,
             title: "A & B".into(),

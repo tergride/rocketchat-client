@@ -10,6 +10,7 @@ const props = defineProps<{
   filter?: boolean
   autofocus?: boolean
   disabled?: boolean
+  maxlength?: number
 }>()
 const query = defineModel<string>({ required: true })
 const field = ref<HTMLInputElement>()
@@ -29,8 +30,8 @@ onMounted(() => { if (props.autofocus) field.value?.focus() })
 
 <template>
   <div class="control search-field" :class="{ filter }">
-    <Search/>
-    <input ref="field" v-model="query" type="search" :disabled="disabled" :aria-label="label" :placeholder="placeholder ?? label"
+    <Search aria-hidden="true"/>
+    <input ref="field" v-model="query" type="search" :maxlength="maxlength" :disabled="disabled" :aria-label="label" :placeholder="placeholder ?? label"
       :data-focus="autofocus ? '' : undefined" @keydown.esc="escape"/>
     <IconButton v-if="query" :disabled="disabled" :label="clearLabel" @click="clear"><X class="sm"/></IconButton>
     <slot v-else/>
@@ -38,8 +39,12 @@ onMounted(() => { if (props.autofocus) field.value?.focus() })
 </template>
 
 <style scoped>
-.search-field { padding-block: 0; gap: var(--space-8); }
-.search-field .icon { width: var(--control-mini); height: var(--control-mini); }
+.search-field { padding-block: 0; padding-right: var(--space-8); gap: var(--space-8); }
+.search-field input { align-self: stretch; min-height: var(--target-inline); }
+.search-field :deep(.icon) { width: var(--control-mini); height: var(--control-mini); }
+@media (pointer: coarse) {
+  .search-field :deep(.icon) { width: var(--control-sm); height: var(--control-sm); }
+}
 .filter { flex: 1; min-height: var(--control-list); padding-inline: var(--space-12) var(--space-8);
   color: var(--muted); border-color: var(--line); box-shadow: var(--shadow-selected); }
 .filter input { font-size: var(--text-small); }

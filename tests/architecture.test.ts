@@ -31,12 +31,17 @@ test('native commands match the platform adapters, handler and target-specific c
   const handlers = read('src-tauri/src/lib.rs').split('generate_handler![')[1]!.split('])')[0]!
   const registered = [...handlers.matchAll(/(?:#\[cfg\((.+?)\)\]\s*)?\w+::(\w+)/g)]
   expect(registered.map(match => match[2]!).sort()).toEqual(declared)
-  const notices = 'any(windows, target_os = "android")'
+  const notices = 'any(desktop, target_os = "android")'
   const targets: Record<string, (string | undefined)[]> = {
-    main: [undefined], desktop: ['desktop'], android: ['target_os = "android"', notices], windows: [notices],
+    graphics: ['any(windows, target_os = "linux")'],
+    macos: ['target_os = "macos"', notices],
+    main: [undefined], desktop: ['desktop'], android: ['target_os = "android"', notices], windows: [notices], linux: [notices],
   }
   for (const [target, conditions] of Object.entries(targets)) {
-    const { permissions }: { permissions: string[] } = JSON.parse(read('src-tauri/capabilities/' + target + '.json'))
+    const { permissions, windows, platforms }: { permissions: string[]; windows: string[]; platforms?: string[] } =
+      JSON.parse(read('src-tauri/capabilities/' + target + '.json'))
+    expect(windows, target).toEqual(['main'])
+    if (conditions.includes(notices)) expect(platforms, target).toEqual([target === 'macos' ? 'macOS' : target])
     const expected = registered.filter(match => conditions.includes(match[1])).map(match => 'allow-' + match[2]!.replaceAll('_', '-'))
     expect(permissions.filter(p => p.startsWith('allow-')).sort(), target).toEqual(expected.sort())
   }

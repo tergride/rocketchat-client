@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Outbox } from '../src/domain/outbox'
-import type { Outgoing } from '../src/domain/model'
+import type { Outgoing, Room } from '../src/domain/model'
 import { ClientError } from '../src/domain/errors'
 import { message, post, room } from './fixtures'
 
-function setup(queue: Outgoing[], writable = true, maxFile = 0) {
+function setup(queue: Outgoing[], writable = true, maxFile = 0, cached: Partial<Room> = {}) {
   const send = vi.fn(async (item: Outgoing) => message(item.id, { rid: item.rid }))
   const get = vi.fn(async (id: string) => message(id))
   const changes = vi.fn(async () => ({ updated: [message('attachment', { attachments: [
@@ -16,7 +16,7 @@ function setup(queue: Outgoing[], writable = true, maxFile = 0) {
       attachmentName: () => 'Вложение',
     client: { send, get, upload: vi.fn(), changes, serverTime: () => 600000 }, queue, ready: () => true, userId: 'alice',
     limits: () => ({ maxFile, maxMessage: 0 }),
-    room: id => room(id, { readOnly: !writable }), confirmed, failed, changed() {},
+    room: id => room(id, { readOnly: !writable, ...cached }), confirmed, failed, changed() {},
   })
   return { outbox, send, get, changes, confirmed, failed, queue }
 }
@@ -132,6 +132,18 @@ describe('delivery after losing a response', () => {
     outbox.pump()
     await vi.waitFor(() => expect(queue[0]?.status).toBe('failed'))
     expect(send).not.toHaveBeenCalled()
+  })
+
+  it('keeps restored replies in the original thread when old room flags override a writable snapshot', async () => {
+    for (const flags of [{ federated: true }, { abac: true }, { abacLocked: true }]) {
+      const queued = post('pending', { rid: 'private', thread: 'root', mirror: true })
+      const { outbox, send, get, queue } = setup([queued], true, 0, flags)
+      outbox.pump()
+      await vi.waitFor(() => expect(queue[0]?.status).toBe('failed'))
+      expect(queue[0]).toMatchObject({ rid: 'private', thread: 'root', mirror: true, text: 'Сообщение из очереди' })
+      expect(get).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    }
   })
 
   it('keeps an unavailable thread reply ahead of later messages without redirecting it', async () => {

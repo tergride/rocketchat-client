@@ -1,18 +1,16 @@
 <script lang="ts">
-import { emoji } from '@/domain/markup'
-
-const symbols = [...new Set(Object.values(emoji))]
 const labels = { insert: 'chat.emoji', quick: 'chat.reaction', add: 'chat.addReaction' } as const
 const triggers = { insert: 'icon', quick: 'icon quick', add: 'react-add' }
 </script>
 
 <script setup lang="ts">
 import { t } from '@/i18n'
+import type { Workspace } from '@/app/sessions/workspace'
 import { Popover } from '@/ui/components'
 import { Smile, SmilePlus } from '@lucide/vue'
-import { asEmoji, commonReactions } from '@/domain/markup'
+import EmojiPicker from './EmojiPicker.vue'
 
-defineProps<{ mode: 'insert' | 'quick' | 'add'; disabled?: boolean }>()
+defineProps<{ ws: Workspace; mode: 'insert' | 'quick' | 'add'; disabled?: boolean }>()
 const emit = defineEmits<{ pick: [value: string] }>()
 </script>
 
@@ -23,17 +21,7 @@ const emit = defineEmits<{ pick: [value: string] }>()
       <SmilePlus v-else :class="{ sm: mode === 'add' }"/>
     </template>
     <template #default="{ close }">
-      <div class="emoji-grid" :class="{ reactions: mode !== 'insert' }">
-        <button v-for="value in mode === 'insert' ? symbols : commonReactions" :key="value" type="button"
-          :aria-label="value" :disabled="disabled" @click="emit('pick', value); close()">{{ asEmoji(value) }}</button>
-      </div>
+      <EmojiPicker :ws="ws" :insert="mode === 'insert'" :disabled="disabled" @pick="value => { emit('pick', value); close() }"/>
     </template>
   </Popover>
 </template>
-
-<style scoped>
-.emoji-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--space-2); }
-.reactions { grid-template-columns: repeat(4, 1fr); }
-.emoji-grid button { min-width: 35px; min-height: var(--control-sm); font-size: var(--text-symbol); }
-.emoji-grid button:hover:not(:disabled) { background: var(--hover); }
-</style>

@@ -1,22 +1,22 @@
 import { expect, test, vi } from 'vitest'
-import { demoServer } from '../src/demo/workspace'
 import { accountDefaults, defaults } from '../src/domain/settings'
 import { preferences } from '../src/storage/preferences'
 import { AccountRegistry, type Profile } from '../src/storage/registry'
 import { accountKey } from '../src/storage/secure'
-import { user } from './fixtures'
+import { server, user } from './fixtures'
 
 test('invalid preferences revert independently, including per-network limits', () => {
   const base = defaults(false)
   for (const bad of [null, [], 0, 'system']) expect(preferences(bad, base)).toEqual(base)
-  const loaded = preferences({ theme: 'blue', dense: true, mediaDays: -1, loading: { wifi: { video: 12, image: -2 } } }, base)
+  const loaded = preferences({ theme: 'blue', motion: 'invalid', dense: true, mediaDays: -1, loading: { wifi: { video: 12, image: -2 } } }, base)
+  expect(preferences({ motion: 'reduce' }, base).motion).toBe('reduce')
   expect(loaded).toEqual({ ...base, dense: true, loading: { ...base.loading, wifi: { ...base.loading.wifi, video: 12 } } })
 })
 
 async function registry() {
-  const key = await accountKey(demoServer.url, user.id)
+  const key = await accountKey(server.url, user.id)
   const profile: Profile = {
-    identity: { key, server: demoServer, user, preference: 'default' },
+    identity: { key, server, user, preference: 'default' },
     room: 'general', status: 'active', settings: accountDefaults(),
   }
   const data = new Map<string, string>()
@@ -32,6 +32,22 @@ async function registry() {
   const notice = vi.fn()
   return { profile, db, notice, storage, start: () => new AccountRegistry(db, notice, () => storage) }
 }
+
+test('reopens profiles with obsolete provider and calling settings and keeps the selected room', async () => {
+  const { profile, db, start, notice } = await registry()
+  const legacy = {
+    ...profile,
+    identity: { ...profile.identity, server: { ...server, ldap: true, videoConference: true } },
+    settings: { ...profile.settings, voipRingerVolume: 45, notifications: false },
+  }
+  db.registry.mockResolvedValueOnce(JSON.stringify({ version: 2, revision: 3, selected: profile.identity.key, accounts: [legacy] }))
+  const current = start()
+  const saved = await current.load()
+  expect(saved.accounts).toEqual([{ ...profile, settings: { ...profile.settings, notifications: false } }])
+  await current.save(saved.selected, saved.accounts)
+  expect(await start().load()).toMatchObject({ selected: profile.identity.key, accounts: saved.accounts, revision: 4 })
+  expect(notice).not.toHaveBeenCalled()
+})
 
 test('a newer fallback wins over an older IndexedDB snapshot until a successful write', async () => {
   const { db, start, storage } = await registry()

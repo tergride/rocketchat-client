@@ -1,17 +1,35 @@
 import { isTauri } from '../../platform/device'
 import { fileName, saveFile } from '../../platform/files'
 import type { Workspace } from '../sessions/workspace'
-import type { Attachment } from '../../domain/model'
+import type { AssetLoad, Attachment } from '../../domain/model'
+import { AttachmentTransfer } from './transfer'
+import { videoPoster } from '../../domain/urls'
 import { MB } from '../../domain/settings'
 import { ClientError } from '../../domain/errors'
 import { decryptFile } from '../../rocket/encryption/files'
 
-type DownloadGroup = Map<string, Promise<Blob>>
+type DownloadGroup = Map<string, AttachmentTransfer>
 const requests = new WeakMap<Workspace, Map<Attachment['kind'], DownloadGroup>>()
 
+const revisions = new WeakMap<Workspace, Map<string, number>>()
+export function invalidateRoomDownloads(ws: Workspace, rid: string) {
+  const versions = revisions.get(ws) ?? new Map<string, number>()
+  revisions.set(ws, versions)
+  versions.set(rid, (versions.get(rid) ?? 0) + 1)
+  for (const group of requests.get(ws)?.values() ?? []) {
+    for (const [key, request] of group) if (JSON.parse(key)[0] === rid) request.cancel()
+  }
+}
+
 export function invalidateDownloads(ws: Workspace, kind: Attachment['kind'] | 'media') {
-  if (kind === 'media') requests.delete(ws)
-  else requests.get(ws)?.delete(kind)
+  const groups = requests.get(ws)
+  if (!groups) return
+  for (const [type, group] of groups) {
+    if (kind !== 'media' && type !== kind) continue
+    groups.delete(type)
+    for (const request of group.values()) request.cancel()
+  }
+  if (!groups.size) requests.delete(ws)
 }
 
 function checkAccess(ws: Workspace, rid: string, file: Attachment) {
@@ -33,9 +51,12 @@ export async function cachedAttachment(ws: Workspace, rid: string, file: Attachm
   if (data) return openFile(ws, rid, file, data)
 }
 
-export async function attachment(ws: Workspace, rid: string, file: Attachment, auto: boolean, limitMB = 0) {
-  const data = await download(ws, rid, file, auto, limitMB)
-  return openFile(ws, rid, file, data)
+export async function attachment(ws: Workspace, rid: string, file: Attachment, auto: boolean, limitMB = 0, load?: AssetLoad) {
+  const data = await download(ws, rid, file, auto, limitMB, load)
+  if (load?.signal.aborted) throw new ClientError('cancel')
+  const result = await openFile(ws, rid, file, data)
+  if (load?.signal.aborted) throw new ClientError('cancel')
+  return result
 }
 
 const maxDownload = (ws: Workspace, file: Attachment) => Math.max(128 * MB, file.size, ws.server.maxFile)
@@ -54,8 +75,8 @@ export async function saveAttachment(ws: Workspace, rid: string, file: Attachmen
   return saveFile(data, file.name)
 }
 
-export async function thumbnail(ws: Workspace, rid: string, file: Attachment, limitMB: number) {
-  const thumb = file.thumb
+export async function thumbnail(ws: Workspace, rid: string, file: Attachment, limitMB: number, load?: AssetLoad) {
+  const thumb = file.thumb || videoPoster(ws.server, file)
   if (!thumb || file.encryption || !limitMB || !ws.findRoom(rid) || ws.closedSession) return
   const bound = Math.min(2, limitMB > 0 ? limitMB : 2)
   const encoded = thumb.replace(/^data:image\/(?:jpeg|png|gif|webp);base64,/i, '')
@@ -66,31 +87,34 @@ export async function thumbnail(ws: Workspace, rid: string, file: Attachment, li
     return new Blob([bytes], { type: 'image/' + type })
   }
   if (!/^(?:\/|https?:\/\/)/i.test(thumb) || thumb === file.url) return
-  const data = await attachment(ws, rid, { ...file, url: thumb, kind: 'thumbnail', size: 0 }, true, bound)
+  const data = await attachment(ws, rid, { ...file, url: thumb, kind: 'thumbnail', size: 0 }, true, bound, load)
   if (data.size <= bound * MB && /^image\/(?:png|jpe?g|gif|webp|avif)\b/i.test(data.type)) return data
 }
 
-async function download(ws: Workspace, rid: string, file: Attachment, auto: boolean, limitMB: number) {
+async function download(ws: Workspace, rid: string, file: Attachment, auto: boolean, limitMB: number, load?: AssetLoad) {
+  if (load?.signal.aborted) throw new ClientError('cancel')
   checkAccess(ws, rid, file)
   const groups = requests.get(ws) ?? new Map<Attachment['kind'], DownloadGroup>()
   requests.set(ws, groups)
-  const inflight = groups.get(file.kind) ?? new Map<string, Promise<Blob>>()
+  const inflight = groups.get(file.kind) ?? new Map<string, AttachmentTransfer>()
   groups.set(file.kind, inflight)
-  const active = () => requests.get(ws)?.get(file.kind) === inflight && !ws.closedSession && ws.findRoom(rid)
+  const revision = revisions.get(ws)?.get(rid)
+  const active = () => revision === revisions.get(ws)?.get(rid) && requests.get(ws)?.get(file.kind) === inflight && !ws.closedSession && ws.findRoom(rid)
   const cached = await ws.disk?.media(rid, file.url, !auto)
-  if (!active()) throw new ClientError('cancel')
+  if (!active() || load?.signal.aborted) throw new ClientError('cancel')
   if (cached) return cached
   if (!ws.online) throw new ClientError('offline', 'errors.downloadOffline')
   const key = JSON.stringify([rid, file.url])
-  const existing = inflight.get(key)
-  if (existing) return existing
   const maxBytes = auto && limitMB > 0 ? limitMB * MB : maxDownload(ws, file)
-  const request = ws.client.asset(file.url, maxBytes).then(async data => {
-    if (!active()) throw new ClientError('cancel')
+  const existing = inflight.get(key)
+  if (existing) return existing.join(maxBytes, load)
+  const request = new AttachmentTransfer(async options => {
+    const data = await ws.client.asset(file.url, maxBytes, options)
+    if (!active() || options.signal.aborted) throw new ClientError('cancel')
     await ws.disk?.saveMedia(rid, file.url, file.kind, data).catch(() => undefined)
-    if (!active()) throw new ClientError('cancel')
+    if (!active() || options.signal.aborted) throw new ClientError('cancel')
     return data
-  }).finally(() => inflight.delete(key))
+  }, () => { if (inflight.get(key) === request) inflight.delete(key) })
   inflight.set(key, request)
-  return request
+  return request.join(maxBytes, load)
 }

@@ -1,6 +1,7 @@
 import type { LanguagePreference } from '../i18n/catalog'
-import type { MediaKind } from './model'
+import type { MediaKind, ThreadFilter } from './model'
 
+export const themes = ['system', 'dark', 'light', 'graphite', 'mist'] as const
 export const MB = 1024 ** 2
 export const day = 86400000
 export const mediaTypes = ['thumbnail', 'image', 'video', 'audio', 'document'] as const satisfies readonly MediaKind[]
@@ -10,7 +11,11 @@ export type Mode = 'full' | 'sender' | 'private'
 
 export interface Preferences {
   language: LanguagePreference
-  theme: 'light' | 'dark' | 'system'
+  theme: typeof themes[number]
+  motion: 'system' | 'reduce' | 'full'
+  scale: 90 | 100 | 110 | 125 | 150
+  clock: 'auto' | 'h12' | 'h23'
+  roleLabels: boolean
   dense: boolean
   autoUpdates: boolean
   betaUpdates: boolean
@@ -26,6 +31,12 @@ export interface Preferences {
 }
 
 export interface AccountSettings {
+  emojiTone: number
+  threadFilter: ThreadFilter
+  roomGrouping: 'kind' | 'activity' | 'all'
+  alphabetical: boolean
+  sectionOrder: Record<string, 'name' | 'recent'>
+  foldedSections: string[]
   notifications: boolean
   mode: Mode
   locked: 'same' | 'sender' | 'private' | 'hidden'
@@ -35,13 +46,14 @@ export interface AccountSettings {
 }
 
 export const accountDefaults = (): AccountSettings => ({
+  emojiTone: 0, threadFilter: 'all', roomGrouping: 'kind', alphabetical: false, sectionOrder: {}, foldedSections: [],
   notifications: true, mode: 'full', locked: 'same', background: false, sound: true, sendTyping: true,
 })
 
 export function defaults(mobile = false): Preferences {
   return {
-    autoUpdates: true, betaUpdates: false,
-    language: 'system', theme: 'system', dense: false, closeToTray: false, enterToSend: !mobile, showPreviews: true,
+    autoUpdates: true, betaUpdates: false, scale: 100, clock: 'auto', roleLabels: true,
+    language: 'system', theme: 'system', motion: 'system', dense: false, closeToTray: false, enterToSend: !mobile, showPreviews: true,
     historyMB: mobile ? 500 : 2048, historyDays: mobile ? 180 : 0,
     mediaMB: mobile ? 1024 : 5120, mediaDays: mobile ? 30 : 90, outboxMB: mobile ? 500 : 2048,
     loading: {

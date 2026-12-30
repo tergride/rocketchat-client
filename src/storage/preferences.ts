@@ -1,6 +1,6 @@
 import * as v from 'valibot'
 import { languages } from '../i18n/catalog'
-import { accountDefaults, defaults, type AccountSettings, type Preferences, type Rules } from '../domain/settings'
+import { accountDefaults, defaults, themes, type AccountSettings, type Preferences, type Rules } from '../domain/settings'
 
 export const preferencesKey = 'rcclient.preferences.v1'
 const size = v.pipe(v.number(), v.safeInteger(), v.minValue(0))
@@ -21,7 +21,11 @@ export function preferences(value: unknown, base = defaults()): Preferences {
   const schema = v.object({
     version: v.optional(v.picklist([1, 2])),
     language: v.fallback(v.picklist(['system', ...languages]), base.language),
-    theme: v.fallback(v.picklist(['system', 'dark', 'light']), base.theme),
+    theme: v.fallback(v.picklist(themes), base.theme),
+    motion: v.fallback(v.picklist(['system', 'reduce', 'full']), base.motion),
+    scale: v.fallback(v.picklist([90, 100, 110, 125, 150]), base.scale),
+    clock: v.fallback(v.picklist(['auto', 'h12', 'h23']), base.clock),
+    roleLabels: v.fallback(v.boolean(), base.roleLabels),
     dense: v.fallback(v.boolean(), base.dense),
     autoUpdates: v.fallback(v.boolean(), base.autoUpdates),
     betaUpdates: v.fallback(v.boolean(), base.betaUpdates),
@@ -50,6 +54,12 @@ export function loadPreferences(mobile: boolean) {
 
 const base = accountDefaults()
 export const accountSettings = v.fallback(v.object({
+  emojiTone: v.fallback(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(5)), 0),
+  threadFilter: v.fallback(v.picklist(['all', 'following', 'unread']), base.threadFilter),
+  roomGrouping: v.fallback(v.picklist(['kind', 'activity', 'all']), base.roomGrouping),
+  alphabetical: v.fallback(v.boolean(), base.alphabetical),
+  sectionOrder: v.fallback(v.record(v.string(), v.picklist(['name', 'recent'])), () => ({})),
+  foldedSections: v.fallback(v.array(v.string()), () => []),
   notifications: v.fallback(v.boolean(), base.notifications),
   mode: v.fallback(v.picklist(['full', 'sender', 'private']), base.mode),
   locked: v.fallback(v.picklist(['same', 'sender', 'private', 'hidden']), base.locked),

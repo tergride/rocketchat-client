@@ -1,0 +1,6 @@
+{
+  "identifier": "graphics",
+  "windows": ["main"],
+  "platforms": ["windows", "linux"],
+  "permissions": ["allow-hardware-acceleration"]
+}

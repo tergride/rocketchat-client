@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
 import type { TextKey } from '@/i18n/catalog'
-import { ActionButton, IconButton, Notice, Spinner, TextDivider, TextField } from '@/ui/components'
-import { computed, onMounted, nextTick, ref, shallowRef } from 'vue'
+import { ActionButton, IconButton, Notice, Spinner, TextField } from '@/ui/components'
+import { entryAddress, type EntryLink } from '@/domain/entry'
+import { computed, defineAsyncComponent, onMounted, nextTick, ref, shallowRef } from 'vue'
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Globe2, KeyRound, LockKeyhole, UserRound } from '@lucide/vue'
 import { useClient } from '@/ui/composables/useClient'
 import { android } from '@/platform/device'
@@ -10,7 +11,12 @@ import { problem } from '@/domain/errors'
 import type { Server } from '@/domain/model'
 import { useAndroidBack } from '@/platform/androidBack'
 
+const ExternalLogin = defineAsyncComponent(() => import('./ExternalLogin.vue'))
+const AccessPage = defineAsyncComponent(() => import('./AccessPage.vue'))
 const app = useClient()
+const page = ref<'external' | 'register' | 'forgot' | 'reset-password' | 'verify-email' | 'guest'>()
+const link = shallowRef<EntryLink>()
+const note = ref<TextKey | ''>('')
 
 const props = defineProps<{ initial?: string; relogin?: boolean; standalone?: boolean }>()
 const server = shallowRef<Server>()
@@ -25,7 +31,12 @@ const sending = ref(false)
 const reveal = ref(false)
 const error = ref<TextKey | ''>('')
 const busy = ref(false)
-useAndroidBack(() => !!server.value && (!props.relogin || secondFactor.value), 6, back)
+const invitation = computed(() => link.value?.type === 'invite' ? link.value.value : undefined)
+const signup = computed(() => {
+  const registration = server.value?.entry?.registration
+  return server.value?.setup === 'pending' || registration === 'public' || registration === 'secret' && (invitation.value || link.value?.type === 'register')
+})
+useAndroidBack(() => !!server.value && (!props.relogin || secondFactor.value || !!page.value), 6, back)
 const userField = ref<InstanceType<typeof TextField>>()
 const otp = ref<InstanceType<typeof TextField>>()
 const title = computed(() => {
@@ -34,13 +45,37 @@ const title = computed(() => {
   return android ? t('accounts.joinTitle') : t('accounts.connectTitle')
 })
 
+function paste(event: ClipboardEvent) {
+  const value = event.clipboardData?.getData('text')
+  if (!value) return
+  try {
+    const entry = entryAddress(value)
+    if (!entry.link) return
+    event.preventDefault()
+    url.value = entry.server
+    link.value = entry.link
+  } catch { return }
+}
+
+function done(notice?: TextKey, username?: string) {
+  note.value = notice ?? ''
+  if (username) login.value = username
+  if (server.value?.setup === 'pending' && notice) server.value = { ...server.value, setup: 'in_progress' }
+  if (link.value?.type !== 'invite' && (notice || link.value?.type !== 'register')) link.value = undefined
+  password.value = ''
+  page.value = undefined
+}
+
 function back() {
+  if (page.value) return done()
   error.value = ''
   if (secondFactor.value) {
     secondFactor.value = emailCode.value = sent.value = false
     code.value = ''
     return
   }
+  link.value = undefined
+  note.value = ''
   server.value = undefined
   password.value = ''
   reveal.value = false
@@ -64,10 +99,19 @@ async function submit() {
   error.value = ''
   try {
     if (!server.value) {
-      server.value = await app.inspectServer(url.value)
-      url.value = server.value.url
+      const entry = entryAddress(url.value)
+      if (entry.link) link.value = entry.link
+      url.value = entry.server
+      const info = await app.inspectServer(entry.server)
+      if (invitation.value) await app.access(info).invite(invitation.value)
+      server.value = info
+      if (!props.relogin && !link.value && info.setup === 'pending') page.value = 'register'
+      if (link.value?.type === 'verify-email') page.value = 'verify-email'
+      if (link.value?.type === 'channel' && info.entry?.guest) page.value = 'guest'
+      if (link.value?.type === 'reset-password' && info.entry?.reset) page.value = 'reset-password'
+      if (link.value?.type === 'register' && signup.value) page.value = 'register'
     } else {
-      await app.authenticate(server.value, login.value, password.value, secondFactor.value ? code.value : undefined)
+      await app.authenticate(server.value, login.value, password.value, secondFactor.value ? code.value : undefined, invitation.value)
       password.value = ''
       code.value = ''
     }
@@ -95,15 +139,17 @@ onMounted(() => { if (props.relogin && url.value) void submit() })
 </script>
 
 <template>
-  <form class="login stack" @submit.prevent="submit">
-    <button v-if="server && (!relogin || secondFactor)" type="button" class="link back" :disabled="busy || sending" @click="back"><ArrowLeft class="sm"/> {{ t('common.back') }}</button>
+  <ExternalLogin v-if="server && page === 'external'" :server="server" :invitation="invitation" @back="done"/>
+  <AccessPage v-else-if="server && page && page !== 'external'" :server="server" :page="page" :token="page === 'guest' ? (link?.type === 'channel' ? link.value : undefined) : link?.value" @back="done"/>
+  <form v-else class="login stack" @submit.prevent="submit">
+    <ActionButton variant="link" v-if="server && (!relogin || secondFactor)" class="back" :disabled="busy || sending" @click="back"><ArrowLeft class="sm"/> {{ t('common.back') }}</ActionButton>
     <div>
       <h1 v-if="standalone" :class="{ compact: !!server }">{{ title }}</h1>
       <h3 v-else-if="server">{{ title }}</h3>
       <p class="lead" v-if="!server">{{ android ? t('accounts.addressHint') : t('accounts.joinHint') }}</p>
       <p v-else class="lead address">{{ server.url }} <span v-if="!secondFactor">· {{ server.build || server.version }}</span></p>
     </div>
-    <TextField v-if="!server" v-model="url" :label="t('accounts.address')" :icon="Globe2" placeholder="chat.example.com"
+    <TextField v-if="!server" :model-value="url" @update:model-value="url = $event; link = undefined" @paste="paste" :label="t('accounts.address')" :icon="Globe2" placeholder="chat.example.com"
       inputmode="url" autocapitalize="off" spellcheck="false" :disabled="busy || relogin" autocomplete="url" required data-focus/>
     <Notice v-else-if="!server.loginForm" tone="warning">{{ t('accounts.ssoOnly') }}</Notice>
     <template v-else-if="!secondFactor">
@@ -115,25 +161,29 @@ onMounted(() => { if (props.relogin && url.value) void submit() })
           <EyeOff v-if="reveal"/><Eye v-else/>
         </IconButton>
       </TextField>
-      <p class="help" v-if="server.ldap">{{ t('accounts.ldap') }}</p>
     </template>
     <TextField v-else ref="otp" v-model="code" :label="t('common.code')" :icon="KeyRound"
       required autocomplete="one-time-code" inputmode="numeric" :disabled="busy"
       :hint="emailCode ? (sent ? t('common.emailSent') : t('accounts.requestEmail')) :
         t('accounts.codeHint')"/>
-    <button v-if="secondFactor && emailCode" type="button" class="link" :disabled="busy || sending" @click="mail">
+    <ActionButton variant="link" v-if="secondFactor && emailCode" :disabled="busy || sending" @click="mail">
       {{ sending ? t('accounts.sendingCode') : sent ? t('accounts.resend') : t('accounts.getCode') }}
-    </button>
+    </ActionButton>
+    <Notice v-if="note && !error" role="status">{{ t(note) }}</Notice>
+    <p v-else-if="link && !error && !secondFactor" class="help">{{ t(invitation ? 'accounts.invitationPending' : 'accounts.linkReady') }}</p>
     <Notice v-if="error" tone="error">{{ t(error) }}</Notice>
-    <ActionButton v-if="!server || server.loginForm" variant="primary" type="submit" :disabled="busy || sending">
+    <ActionButton v-if="!server || server.loginForm" variant="primary" large type="submit" :disabled="busy || sending">
       <Spinner v-if="busy"/>
       {{ busy ? (server ? t('accounts.signingIn') : t('accounts.checking')) : server ? t('accounts.signIn') : t('accounts.connect') }}
       <ArrowRight v-if="!busy" />
     </ActionButton>
-    <template v-if="!server && !relogin">
-      <TextDivider>{{ t('accounts.or') }}</TextDivider>
-      <ActionButton class="demo" :disabled="busy" @click="app.demo()">{{ t('accounts.demo') }}</ActionButton>
-    </template>
+    <ActionButton v-if="server && !secondFactor" :variant="server.loginForm ? 'link' : 'primary'" :disabled="busy"
+      @click="password = ''; reveal = false; error = ''; page = 'external'">{{ t('accounts.external') }}</ActionButton>
+    <div v-if="server && !secondFactor" class="alternatives">
+      <ActionButton v-if="server.entry?.reset && server.loginForm" variant="link" :disabled="busy" @click="page = 'forgot'">{{ t('accounts.forgot') }}</ActionButton>
+      <ActionButton v-if="signup && !relogin" variant="link" :disabled="busy" @click="page = 'register'">{{ t(server.setup === 'pending' ? 'accounts.firstAdmin' : 'accounts.signup') }}</ActionButton>
+      <ActionButton v-if="server.entry?.guest && !relogin" variant="link" :disabled="busy" @click="page = 'guest'">{{ t('accounts.readGuest') }}</ActionButton>
+    </div>
   </form>
 </template>
 
@@ -145,7 +195,6 @@ h1.compact { font-size: var(--text-compact-title); overflow-wrap: anywhere; }
 h1 + .lead, h3 + .lead { margin-top: var(--space-12); }
 .address { overflow-wrap: anywhere; font-size: var(--text-small); }
 .address span { white-space: nowrap; }
+.alternatives { display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-16); justify-content: center; font-size: var(--text-small); }
 .back { align-self: flex-start; font-size: var(--text-small); }
-.btn { min-height: var(--control-lg); font-size: var(--text-body); gap: var(--space-12); }
-.btn.primary { box-shadow: var(--shadow-primary); }
 </style>

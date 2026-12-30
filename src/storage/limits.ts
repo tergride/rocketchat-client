@@ -2,7 +2,7 @@ import type { MediaKind } from '../domain/model'
 import { MB, day, type Preferences } from '../domain/settings'
 import { ClientError } from '../domain/errors'
 
-export type EntryKind = 'rooms' | 'message' | 'sync' | 'draft' | 'post' | 'copy' | 'media'
+export type EntryKind = 'rooms' | 'message' | 'sync' | 'draft' | 'post' | 'copy' | 'media' | 'emoji' | 'notice'
 export interface Metadata {
   id: string
   account: string
@@ -30,7 +30,7 @@ export function summarize(entries: Metadata[]) {
       account, history: 0, media: 0, outbox: 0,
       byType: { thumbnail: 0, image: 0, audio: 0, video: 0, document: 0 },
     }
-    if (meta.kind === 'message') used.history += meta.bytes
+    if (meta.kind === 'message' || meta.kind === 'emoji') used.history += meta.bytes
     if (meta.kind === 'media' && meta.media) {
       used.media += meta.bytes
       used.byType[meta.media] += meta.bytes

@@ -81,6 +81,14 @@ pub async fn tray_available() -> bool {
     true
 }
 
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.state::<TrayState>()
+        .enabled
+        .store(false, Ordering::Release);
+    app.exit(0);
+}
+
 fn build_icon(app: &AppHandle, labels: &TrayLabels) -> tauri::Result<tauri::tray::TrayIcon> {
     let items = TrayItems {
         open: MenuItem::with_id(app, "tray-open", &labels.open, true, None::<&str>)?,
@@ -96,12 +104,7 @@ fn build_icon(app: &AppHandle, labels: &TrayLabels) -> tauri::Result<tauri::tray
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray-open" => show(app),
-            "tray-quit" => {
-                app.state::<TrayState>()
-                    .enabled
-                    .store(false, Ordering::Release);
-                app.exit(0);
-            }
+            "tray-quit" => quit_app(app.clone()),
             _ => {}
         })
         .on_tray_icon_event(|icon, event| {

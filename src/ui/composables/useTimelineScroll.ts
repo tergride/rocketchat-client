@@ -13,18 +13,26 @@ export function useTimelineScroll(
   const margin = ref(0)
   const pinned = shallowReactive(new Set<string>())
   const target = ref('')
-  const pagingAnchor = ref('')
+  const pagingAnchor = ref<{ mid: string; top: number }>()
   const options = computed(() => {
     const items = messages.value
     const retained = new Set(pinned)
-    if (target.value) retained.add(target.value)
-    if (pagingAnchor.value) retained.add(pagingAnchor.value)
     const extra = Array.from(retained, id => items.findIndex(item => item.id === id))
+    // Preserve visible media and editor instances until the virtualizer sees the new scroll offset.
+    const anchor = pagingAnchor.value?.mid || target.value
+    if (anchor) {
+      const first = items.findIndex(item => item.id === anchor)
+      const count = Math.ceil((scroller.value?.clientHeight ?? 0) / 22) + 2
+      const end = Math.min(items.length, first + count)
+      const start = pagingAnchor.value ? first : Math.max(0, end - count)
+      if (first >= 0) for (let i = start; i < end; i++) extra.push(i)
+    }
     return {
       count: items.length,
       getScrollElement: () => scroller.value ?? null,
       getItemKey: (index: number) => items[index]!.id,
-      estimateSize: () => 48,
+      estimateSize: (index: number) => 48 + items[index]!.attachments.reduce((height, file) =>
+        height + (file.kind === 'image' ? 188 : file.kind === 'video' ? 252 : 64), 0),
       measureElement: (el: HTMLElement) => el.getBoundingClientRect().height,
       overscan: 10,
       scrollMargin: margin.value,
@@ -80,7 +88,9 @@ export function useTimelineScroll(
   function include(pos: number) {
     target.value = messages.value[pos]!.id
     cancelAnimationFrame(frame)
-    frame = requestAnimationFrame(() => { target.value = '' })
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => { target.value = '' })
+    })
   }
   onBeforeUnmount(() => cancelAnimationFrame(frame))
 

@@ -1,28 +1,29 @@
 <script setup lang="ts">
 import SwitchField from './SwitchField.vue'
+import { provideSetting } from './useSetting'
 
-defineProps<{ label: string; display?: boolean; disabled?: boolean }>()
+const props = defineProps<{ label: string; display?: boolean; disabled?: boolean }>()
 const enabled = defineModel<boolean>()
+const id = provideSetting(props)
 </script>
 
 <template>
-  <component :is="display ? 'div' : 'label'" class="setting">
-    <span>{{ label }}</span>
-    <slot><SwitchField v-model="enabled" :label="label" :disabled="disabled"/></slot>
-  </component>
+  <div class="setting" :class="{ disabled }">
+    <component :is="display ? 'span' : 'label'" class="caption" :for="display ? undefined : id">{{ label }}</component>
+    <slot><SwitchField :id="id" v-model="enabled" :label="label" :disabled="disabled"/></slot>
+  </div>
 </template>
 
 <style scoped>
 .setting { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12);
-  min-height: var(--control-md); padding: var(--space-8) 0; color: var(--text); font-size: var(--text-small); }
+  min-height: var(--setting-height); color: var(--text); font-size: var(--text-small);
+  --field-width: min(48%, 212px); --field-height: var(--control-sm); --field-font: var(--text-small); }
 .setting + .setting { border-top: var(--border-line); }
-.setting > span { min-width: 0; overflow-wrap: anywhere; }
-.setting :slotted(select), .setting :slotted(.input) {
-  flex-shrink: 0; min-height: var(--control-sm); padding: var(--space-6) var(--space-10); font-size: var(--text-small); max-width: 54%;
-}
+.caption { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-block: var(--space-12); }
+label { cursor: pointer; }
+.disabled label { color: var(--muted); cursor: default; }
 .setting :slotted(b) { white-space: nowrap; }
 @media (max-width: 760px) {
-  .setting { min-height: var(--control-lg); }
-  .setting :slotted(select) { max-width: 64%; }
+  .setting { --field-height: var(--control-md); --field-width: min(54%, 212px); }
 }
 </style>

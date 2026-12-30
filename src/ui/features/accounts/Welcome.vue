@@ -27,7 +27,7 @@ header { display: flex; align-items: center; gap: var(--space-12); font-size: va
   font-weight: var(--weight-heading); letter-spacing: -.035em; }
 .box { flex: 1; display: flex; flex-direction: column; justify-content: center; width: var(--login-width); margin: 0 auto;
   padding: 55px 0 66px; }
-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); flex-wrap: wrap;
+footer { --field-width: auto; --field-font: var(--text-small); --field-height: var(--control-list); display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); flex-wrap: wrap;
   font-size: var(--text-caption); color: var(--muted); }
 aside { padding: 18px 18px 18px 0; height: 100dvh; position: sticky; top: 0; overflow: hidden; }
 .orbit-art { display: block; width: 100%; height: 100%; border-radius: var(--radius-art); }

@@ -2,5 +2,5 @@
   "identifier": "desktop",
   "windows": ["main"],
   "platforms": ["windows", "linux", "macOS"],
-  "permissions": ["allow-install-update", "allow-tray-available", "allow-configure-tray", "allow-session-locked"]
+  "permissions": ["allow-install-update", "allow-open-login-window", "allow-close-login-window", "allow-tray-available", "allow-configure-tray", "allow-quit-app", "allow-session-locked"]
 }

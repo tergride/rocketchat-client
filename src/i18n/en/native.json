@@ -1,4 +1,5 @@
 {
+  "activity": "New activity",
   "open": "Open Rocket.Chat Client",
   "quit": "Quit",
   "unread": "Unread: {count}",

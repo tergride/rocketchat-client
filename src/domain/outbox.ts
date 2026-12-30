@@ -1,3 +1,5 @@
+import type { ComposedFile } from './upload'
+import { fileAllowed } from './permissions'
 import { attachmentMode, canWrite, draftKey, newId } from './history'
 import { sharedMentions } from './mentions'
 import type { Client, Message, Outgoing, Room, Server } from './model'
@@ -16,9 +18,10 @@ export interface Delivery {
   disk?: OutboxStorage
   queue: Outgoing[]
   userId: string
+  uploading?(rid: string, thread?: string): (() => void) | undefined
   attachmentName(): string
   ready(): boolean
-  limits?(): Pick<Server, 'maxFile' | 'maxMessage' | 'readOnly' | 'encryption'> & { threads?: boolean }
+  limits?(): Pick<Server, 'maxFile' | 'maxMessage' | 'readOnly' | 'encryption' | 'messageRules'> & { threads?: boolean }
   refreshLimits?(): Promise<void>
   room(id: string): Room | undefined
   confirmed(message: Message, fromFeed: boolean): void
@@ -31,7 +34,7 @@ interface Compose {
   text: string
   thread?: string
   mirror?: boolean
-  files: File[]
+  files: ComposedFile[]
   maxFile: number
   limitMB: number
 }
@@ -79,14 +82,19 @@ export class Outbox {
     const split = text && (openFile || shareMentions || input.thread && input.mirror)
     const parts = !input.files.length || split ? [undefined, ...input.files] : input.files
     const entries = parts.map((file, index) => {
+      if (file && !fileAllowed(room, file.type, this.io.limits?.().messageRules)) throw new ClientError('denied', 'chat.filePolicy')
       if (file && (!file.size || input.maxFile > 0 && file.size > input.maxFile)) {
         throw new ClientError('large', file.size ? 'errors.fileSize' : 'errors.emptyFile')
       }
+      const description = file?.description?.trim()
+      if (description && openFile) throw new ClientError('denied', 'chat.noFileDescription')
+      const limit = this.io.limits?.().maxMessage ?? 0
+      if (limit > 0 && description && description.length > limit) throw new ClientError('large', 'errors.textLength')
       const item: Outgoing = {
         rid: input.rid, id: newId(), created: baseTime + index, text: index === 0 ? text : '',
         status: 'waiting', attempts: 0, thread: input.thread, mirror: file && input.thread ? false : input.mirror,
         secure: room.encrypted, shareMentions: !file && shareMentions || undefined,
-        file: file && { name: outgoingFilename(file, this.io.attachmentName()), size: file.size, type: file.type, withoutE2EE: openFile || undefined },
+        file: file && { name: outgoingFilename(file, this.io.attachmentName()), size: file.size, type: file.type, description, withoutE2EE: openFile || undefined },
       }
       return { item, data: file }
     })
@@ -108,7 +116,8 @@ export class Outbox {
     if (!room) throw new ClientError('denied', 'errors.roomUnavailable')
     const reason = canWrite(room, this.io.limits?.().readOnly)
     if (reason) throw new ClientError('denied', reason)
-    if (secure !== undefined && secure !== room.encrypted) {
+    if (secure !== undefined && (secure !== room.encrypted ||
+      room.encryptionDisabled && !this.io.limits?.().encryption?.disabledByServer)) {
       throw new ClientError('denied', 'errors.modeChanged')
     }
     return room
@@ -238,19 +247,20 @@ export class Outbox {
     item.reason = undefined
     let submitted = false
     try {
-      this.requireWritable(item.rid, item.secure)
+      const room = this.requireWritable(item.rid, item.secure)
       let message = item.verify ? await this.verify(item) : undefined
       signal.throwIfAborted()
       if (!message) {
         // A stored choice can only narrow what the current workspace allows in the clear.
-        if (item.file?.withoutE2EE || item.shareMentions) {
+        if (room.encryptionDisabled || item.file?.withoutE2EE || item.shareMentions) {
           await this.io.refreshLimits?.()
           signal.throwIfAborted()
           this.requireWritable(item.rid, item.secure)
         }
         const limits = this.io.limits?.()
+        if (item.file && !fileAllowed(room, item.file.type, limits?.messageRules)) throw new ClientError('denied', 'chat.filePolicy')
         if (limits && (limits.maxFile > 0 && (item.file?.size ?? 0) > limits.maxFile ||
-          limits.maxMessage > 0 && item.text.length > limits.maxMessage)) {
+          limits.maxMessage > 0 && Math.max(item.text.length, item.file?.description?.length ?? 0) > limits.maxMessage)) {
           throw new ClientError('large', 'errors.serverLimit')
         }
         if (item.thread) {
@@ -263,7 +273,12 @@ export class Outbox {
           if (!data) throw new ClientError('storage', 'errors.copyMissing')
           this.requireWritable(item.rid, item.secure)
           item.progress = 0
-          item.file.uploadedId = await this.io.client.upload(item, data, percent => { item.progress = percent }, signal)
+          const done = this.io.uploading?.(item.rid, item.thread)
+          try {
+            item.file.uploadedId = await this.io.client.upload(item, data, percent => { item.progress = percent }, signal)
+          } finally {
+            done?.()
+          }
           item.progress = 100
           signal.throwIfAborted()
           if (item.thread) {

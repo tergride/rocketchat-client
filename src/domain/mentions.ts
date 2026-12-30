@@ -5,7 +5,11 @@ const excluded = /```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)|\[[^\[\]\n]*\]\([^)\n]+\)
 const target = /(?:^|[\s>])([@#][\p{Letter}\p{Number}_-][\p{Letter}\p{Number}_.-]*(?:@[\p{Letter}\p{Number}_.-]+)?(?::[a-zA-Z0-9_.-]+)?)/gu
 
 export function sharedMentions(text: string, policy: Server['encryption']) {
-  if (!policy?.enabled || policy.mentions !== true || !/[@#]/.test(text)) return
+  if (policy?.enabled && policy.mentions === true) return collectMentions(text)
+}
+
+export function collectMentions(text: string) {
+  if (!/[@#]/.test(text)) return
   const users = new Set<string>()
   const channels = new Set<string>()
   for (const match of text.replace(excluded, ' ').matchAll(target)) {

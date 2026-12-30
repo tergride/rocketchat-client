@@ -1,9 +1,11 @@
 import { openDB, type DBSchema } from 'idb'
+import { roomPreview } from '../domain/history'
 import { decode64, encode64 } from '../domain/base64'
 import type { Draft, HistoryRange, MediaKind, Message, Outgoing, Room } from '../domain/model'
 import type { Preferences } from '../domain/settings'
 import { ClientError } from '../domain/errors'
 import { checkSpace, eviction, summarize, type EntryKind, type Metadata } from './limits'
+import type { DeliveredNotice } from '../domain/notices'
 import { digest } from '../domain/digest'
 import { seal, unseal, type Sealed } from './secure'
 
@@ -43,6 +45,8 @@ export interface RoomSync {
   more: boolean
   oldest?: number
   oldestOffset?: number
+  mediaChecked?: true
+  showThreads?: boolean
   positions?: ReadingPosition[]
 }
 export interface SavedDraft { key: string; draft: Draft }
@@ -195,7 +199,7 @@ export class DeviceStorage {
       const entries = await this.entries(account)
       const removed = entries.filter(row => {
         if (filter === 'account') return !!account
-        if (filter === 'history') return row.kind === 'message' || row.kind === 'sync'
+        if (filter === 'history') return row.kind === 'message' || row.kind === 'sync' || row.kind === 'emoji'
         return row.kind === 'media' && (filter === 'media' || row.media === filter)
       })
       await this.commit([], removed.map(item => item.id))
@@ -262,6 +266,22 @@ export class AccountStorage {
     return result
   }
 
+  deliveredNotices() { return this.read<DeliveredNotice[]>(this.id('notice', 'delivered')) }
+
+  saveDeliveredNotices(items: DeliveredNotice[]) {
+    return this.db.serial(async () => items.length
+      ? this.db.commit([await this.write('notice', 'delivered', items)])
+      : this.db.commit([], [this.id('notice', 'delivered')]))
+  }
+
+  recentEmoji() { return this.read<string[]>(this.id('emoji', 'recent')) }
+
+  saveRecentEmoji(codes: string[]) {
+    return this.db.serial(async () => codes.length
+      ? this.db.commit([await this.write('emoji', 'recent', codes)])
+      : this.db.commit([], [this.id('emoji', 'recent')]))
+  }
+
   rooms() { return this.read<Room[]>(this.id('rooms', 'list')) }
   drafts() { return this.all<SavedDraft>('draft') }
   posts() { return this.all<Outgoing>('post') }
@@ -283,7 +303,7 @@ export class AccountStorage {
   }
 
   saveRooms(rooms: Room[]) {
-    const summary = rooms.map(room => ({ ...room, lastText: '', keyState: undefined }))
+    const summary = rooms.map(room => ({ ...room, ...roomPreview(), keyState: undefined, classification: undefined }))
     return this.db.serial(async () => this.db.commit([await this.write('rooms', 'list', summary)]))
   }
 
@@ -297,10 +317,17 @@ export class AccountStorage {
     const { rid } = sync
     const state = { ...sync }
     return this.db.serial(async () => {
-      const rows = await Promise.all(changed.filter(m => m.rid === rid && !m.encrypted)
+      const rows = await Promise.all(changed.filter(m => m.rid === rid && !m.encrypted && !m.private)
         .map(m => this.write('message', JSON.stringify([rid, m.id]), m, { rid, time: m.time, viewed: state.viewed })))
       const removals = deleted.map(id => this.id('message', JSON.stringify([rid, id])))
       await this.db.commit([...rows, await this.write('sync', rid, state, { rid, viewed: state.viewed })], removals)
+    })
+  }
+
+  forgetMedia(rid: string) {
+    return this.db.serial(async () => {
+      const ids = (await this.db.entries(this.account)).filter(meta => meta.rid === rid && meta.kind === 'media')
+      await this.db.commit([], ids.map(row => row.id))
     })
   }
 

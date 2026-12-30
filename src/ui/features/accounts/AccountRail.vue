@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t } from '@/i18n'
-import { CountBadge } from '@/ui/components'
+import { ActionButton, CountBadge, Hint } from '@/ui/components'
 import { LockKeyhole, Plus } from '@lucide/vue'
 import { useClient } from '@/ui/composables/useClient'
 import Avatar from '@/ui/shared/Avatar.vue'
@@ -11,15 +11,19 @@ const app = useClient()
 <template>
   <nav class="rail scroll" :aria-label="t('accounts.switcher')">
     <div v-for="group in app.groups" :key="group[0]?.identity.server.url" :class="{ accounts: group.length > 1 }">
-      <button v-for="{ identity: p, status } in group" :key="p.key" :title="p.server.name + ' · ' + p.user.username"
-        :aria-label="p.server.name + ' · ' + p.user.username" :aria-pressed="app.ui.selected === p.key" @click="app.select(p.key)">
-        <Avatar v-if="group.length > 1" :ws="app.sessions.get(p.key)" :name="p.user.name" :username="p.user.username" size="list" />
-        <Avatar v-else square :name="p.server.name" />
-        <CountBadge v-if="status === 'locked'" class="badge" :aria-label="t('common.reauthenticate')"><LockKeyhole class="sm"/></CountBadge>
-        <CountBadge v-else-if="app.sessions.get(p.key)?.unread" class="badge" :count="app.sessions.get(p.key)?.unread"/>
-      </button>
+      <Hint v-for="{ identity: p, status } in group" :key="p.key" :text="p.server.name + ' · ' + p.user.username">
+        <ActionButton variant="plain"
+          :aria-label="p.server.name + ' · ' + p.user.username" :aria-pressed="app.ui.selected === p.key" @click="app.select(p.key)">
+          <Avatar v-if="group.length > 1" :ws="app.sessions.get(p.key)" :name="p.user.name" :username="p.user.username" size="list" />
+          <Avatar v-else square :name="p.server.name" />
+          <CountBadge v-if="status === 'locked'" class="badge" :aria-label="t('common.reauthenticate')"><LockKeyhole class="sm"/></CountBadge>
+          <CountBadge v-else-if="app.sessions.get(p.key)?.unread" class="badge" :count="app.sessions.get(p.key)?.unread"/>
+        </ActionButton>
+      </Hint>
     </div>
-    <button class="add" :title="t('common.addAccount')" :aria-label="t('common.addAccount')" @click="app.dialog('login')"><Plus class="lg"/></button>
+    <Hint :text="t('common.addAccount')">
+      <ActionButton variant="plain" class="add" :aria-label="t('common.addAccount')" @click="app.dialog('login')"><Plus class="lg"/></ActionButton>
+    </Hint>
   </nav>
 </template>
 

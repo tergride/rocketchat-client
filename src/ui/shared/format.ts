@@ -1,12 +1,18 @@
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { language, quantity, storedText, t } from '@/i18n'
+import type { ChatPreferences } from '@/domain/chat-preferences'
+import { spans } from '@/domain/markup'
 import type { MediaKind, Presence, Room } from '@/domain/model'
 
+export const clockFormat = ref<'auto' | 'h12' | 'h23'>('auto')
+
 const formatters = computed(() => {
+  const hourCycle = clockFormat.value === 'auto' ? undefined : clockFormat.value
   const locale = language.value === 'ru' ? 'ru-RU' : 'en-US'
   return {
-    full: new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeStyle: 'medium' }),
-    clock: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }),
+    full: new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeStyle: 'medium', hourCycle }),
+    utc: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle, timeZone: 'UTC' }),
+    clock: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle }),
     date: new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long' }),
     year: new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric' }),
     short: new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }),
@@ -14,6 +20,12 @@ const formatters = computed(() => {
   }
 })
 
+export function offsetLabel(hours: number) {
+  const minutes = Math.round(Math.abs(hours) * 60)
+  return `UTC${hours < 0 ? '-' : '+'}${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+}
+
+export const localClock = (time: number, hours: number) => formatters.value.utc.format(time + hours * 3600000)
 export const fullTime = (time: number) => formatters.value.full.format(time)
 export const timeLabel = (time?: number) => time ? formatters.value.clock.format(time) : ''
 export const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString()
@@ -35,6 +47,18 @@ export function sizeLabel(bytes: number) {
 export const participants = (count: number) => quantity('common.participants', count)
 export const replies = (count: number) => quantity('common.replies', count)
 export const previewLabel = (value: Room['lastText']) => typeof value === 'string' ? value : storedText(value.key)
+
+export function roomExcerpt(room: Room, self: string, preferences: Pick<ChatPreferences, 'useEmojis' | 'convertAsciiEmoji'>) {
+  if (!room.lastText) return ''
+  if (room.encrypted) return t('common.encrypted')
+  const raw = previewLabel(room.lastText)
+  const text = room.lastIsText && typeof room.lastText === 'string'
+    ? spans(raw, t('common.quote'), preferences).map(part => part.value).join('') : raw
+  const author = room.lastAuthorId === self ? t('rooms.you')
+    : room.type !== 'd' || room.directMembers ? room.lastAuthor : undefined
+  return author ? author + ': ' + text : text
+}
+
 export const presenceLabel = computed<Record<Presence, string>>(() => ({
   online: t('common.online'), away: t('common.away'), busy: t('common.busy'), offline: t('common.offline'),
 }))
@@ -57,4 +81,11 @@ export function colorFor(name: string) {
   let index = 0
   for (const letter of name) index = (index * 31 + letter.charCodeAt(0)) % avatarColors.length
   return avatarColors[index]!
+}
+
+export function roleLabel(role: string) {
+  if (role === 'owner') return t('rooms.owner')
+  if (role === 'moderator') return t('rooms.moderator')
+  if (role === 'leader') return t('rooms.leader')
+  return role
 }

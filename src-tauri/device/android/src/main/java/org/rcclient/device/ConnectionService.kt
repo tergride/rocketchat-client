@@ -21,6 +21,17 @@ internal fun Context.openClient(id: Int = 0, ticket: String? = null): PendingInt
 
 // The Rust WebSocket and the WebView share the app process. Never restart it without a session.
 class ConnectionService : Service() {
+    internal companion object {
+        @Volatile
+        var running: Boolean = false
+            private set
+    }
+
+    override fun onDestroy() {
+        running = false
+        super.onDestroy()
+    }
+
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -41,7 +52,13 @@ class ConnectionService : Service() {
             .setContentIntent(openClient())
             .build()
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0
-        ServiceCompat.startForeground(this, 1, notice, type)
+        try {
+            ServiceCompat.startForeground(this, 1, notice, type)
+            running = true
+        } catch (_: RuntimeException) {
+            running = false
+            stopSelf(startId)
+        }
         return START_NOT_STICKY
     }
 }

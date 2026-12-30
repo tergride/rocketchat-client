@@ -1,5 +1,9 @@
+<script setup lang="ts">
+import { Separator } from 'reka-ui'
+</script>
+
 <template>
-  <div class="divider" role="separator" aria-orientation="horizontal"><slot/></div>
+  <Separator class="divider"><slot/></Separator>
 </template>
 
 <style scoped>

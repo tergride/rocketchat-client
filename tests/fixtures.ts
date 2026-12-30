@@ -1,5 +1,9 @@
-import type { Message, Outgoing, Room, User } from '../src/domain/model'
+import type { Message, Outgoing, Room, Server, User } from '../src/domain/model'
 
+export const server: Server = {
+  url: 'https://chat.example.com', name: 'Example', version: '9.1.0', loginForm: true,
+  threadDefault: 'default', maxMessage: 5000, maxFile: 104857600, threads: true,
+}
 export const user: User = { id: 'alice', name: 'Алиса', username: 'alice' }
 export function room(id = 'general', fields: Partial<Room> = {}): Room {
   return {

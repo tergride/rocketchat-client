@@ -40,6 +40,18 @@ describe('account records', () => {
     expect(await bob.syncData()).toEqual([{ ...first, since: 1 }])
   })
 
+  it('keeps only opaque, account-scoped notice targets across restarts', async () => {
+    const { db, alice, bob, key } = await setup()
+    const targets = [{ notice: 42, rid: 'secret-room', id: 'secret-post', lastRead: 45, observed: false }]
+    await alice.saveDeliveredNotices(targets)
+    const restored = new AccountStorage(db, alice.account, key)
+    await expect(restored.deliveredNotices()).resolves.toEqual(targets)
+    await expect(bob.deliveredNotices()).resolves.toBeUndefined()
+    expect(JSON.stringify(await db.entries())).not.toContain('secret-room')
+    await restored.saveDeliveredNotices([])
+    await expect(alice.deliveredNotices()).resolves.toBeUndefined()
+  })
+
   it('only restores an Android notification in the original account with the matching notice id', async () => {
     const { db, alice, bob, key } = await setup()
     const ticket = await alice.noticeTicket(73, 'private-room', 'reply-id')

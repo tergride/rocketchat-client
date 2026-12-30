@@ -2,9 +2,9 @@ import { afterEach, expect, test } from 'vitest'
 import { catalogs } from '../src/i18n/catalog'
 import { i18n, language, quantity, resolveLanguage, storedText, t } from '../src/i18n'
 import { preferences } from '../src/storage/preferences'
-import { fullTime, participants, previewLabel, replies, sizeLabel } from '../src/ui/shared/format'
-import { preview } from '../src/domain/history'
-import { message } from './fixtures'
+import { fullTime, participants, previewLabel, replies, roomExcerpt, sizeLabel } from '../src/ui/shared/format'
+import { preview, roomPreview } from '../src/domain/history'
+import { message, room, user } from './fixtures'
 
 afterEach(() => { language.value = 'en' })
 
@@ -84,4 +84,36 @@ test('system events and old queue errors translate without interpreting authored
   language.value = 'ru'
   expect(previewLabel(event)).toBe('присоединился к комнате')
   expect(previewLabel(hidden)).toBe('Зашифрованное сообщение')
+})
+
+test('chat excerpts use message markup, sender identity and the language and emoji preferences of the viewer', () => {
+  const view = { useEmojis: true, convertAsciiEmoji: true }
+  const last = roomPreview(message('m', { text: '**Hello** :heart_eyes:' }))
+  const chat = room('general', last)
+  expect(roomExcerpt(chat, user.id, view)).toBe('You: Hello 😍')
+  language.value = 'ru'
+  expect(roomExcerpt(chat, user.id, view)).toBe('Вы: Hello 😍')
+  expect(roomExcerpt(chat, 'other', view)).toBe('Алиса: Hello 😍')
+  const direct = room('direct', { ...last, type: 'd' })
+  expect(roomExcerpt(direct, user.id, view)).toBe('Вы: Hello 😍')
+  expect(roomExcerpt(direct, 'other', { ...view, useEmojis: false })).toBe('Hello :heart_eyes:')
+  direct.directMembers = ['alice', 'bob', 'claire']
+  expect(roomExcerpt(direct, 'other', view)).toBe('Алиса: Hello 😍')
+})
+
+test('filenames are literal, hidden excerpts and cleared history retain no sender or content', () => {
+  const view = { useEmojis: true, convertAsciiEmoji: false }
+  const file = message('file', {
+    text: '', attachments: [{ name: '__draft__.md', type: 'text/markdown', kind: 'document', size: 3, url: '/file' }],
+  })
+  const chat = room('general', roomPreview(file))
+  expect(roomExcerpt(chat, user.id, view)).toBe('You: __draft__.md')
+  for (const hidden of [roomPreview(file, true), roomPreview({ ...file, encrypted: true })]) {
+    Object.assign(chat, hidden)
+    expect(roomExcerpt(chat, user.id, view)).toBe('Encrypted message')
+    expect(chat.lastAuthorId).toBeUndefined()
+    expect(chat.lastAuthor).toBeUndefined()
+  }
+  Object.assign(chat, roomPreview())
+  expect(roomExcerpt(chat, user.id, view)).toBe('')
 })

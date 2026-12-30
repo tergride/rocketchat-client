@@ -4,8 +4,16 @@ use tauri_plugin_rc_device::{Notice, Status};
 pub type Device<'a> = tauri::State<'a, tauri_plugin_rc_device::Device<tauri::Wry>>;
 
 #[tauri::command]
-pub async fn device_status(device: Device<'_>) -> Result<Status, Failure> {
-    device.status().await
+pub async fn device_status(
+    device: Device<'_>,
+    diagnostics: Option<bool>,
+) -> Result<Status, Failure> {
+    device.status(diagnostics.unwrap_or_default()).await
+}
+
+#[tauri::command]
+pub async fn device_video_fullscreen(device: Device<'_>, fullscreen: bool) -> Result<(), Failure> {
+    device.video_fullscreen(fullscreen).await
 }
 
 #[tauri::command]
@@ -24,8 +32,12 @@ pub async fn device_notify(device: Device<'_>, notice: Notice) -> Result<(), Fai
 }
 
 #[tauri::command]
-pub async fn device_clear_notices(device: Device<'_>, account: String) -> Result<(), Failure> {
-    device.clear(account).await
+pub async fn device_clear_notices(
+    device: Device<'_>,
+    account: String,
+    ids: Option<Vec<i32>>,
+) -> Result<(), Failure> {
+    device.clear(account, ids).await
 }
 
 #[tauri::command]

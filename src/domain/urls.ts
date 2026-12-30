@@ -1,5 +1,5 @@
 import { ClientError } from './errors'
-import type { Room } from './model'
+import type { Attachment, Room, Server } from './model'
 
 export const loopback = (url: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 const unsafePath = /(?:^|\/)(?:\.|%2e){1,2}(?:$|\/)|%(?:2f|5c)|\\|[\u0000-\u001f]/i
@@ -19,10 +19,10 @@ export function serverUrl(input: string): string {
 
 export const socketUrl = (server: string) => serverUrl(server).replace(/^http/, 'ws') + '/websocket'
 
-const route = { c: 'channel', p: 'group', d: 'direct' } as const
+const route = { c: 'channel', p: 'group', d: 'direct', l: 'live' } as const
 
 export function messageUrl(server: string, room: Room, id: string) {
-  const identifier = room.type === 'd' ? room.id : room.name
+  const identifier = room.type === 'd' || room.type === 'l' ? room.id : room.name
   return `${serverUrl(server)}/${route[room.type]}/${encodeURIComponent(identifier)}?msg=${encodeURIComponent(id)}`
 }
 
@@ -31,7 +31,7 @@ export function roomLink(server: string, href: string) {
   const link = new URL(href)
   if (link.origin !== base.origin || link.username || link.password || !link.pathname.startsWith(base.pathname)) return
   const relative = link.pathname.slice(base.pathname.length)
-  const match = /^(channel|group|direct)\/([^/]+)\/?$/.exec(relative)
+  const match = /^(channel|group|direct|live)\/([^/]+)\/?$/.exec(relative)
   if (!match) return
   const type = (Object.keys(route) as Room['type'][]).find(t => route[t] === match[1])!
   const id = link.searchParams.get('msg') || ''
@@ -40,6 +40,8 @@ export function roomLink(server: string, href: string) {
   if (!name || name.length > 512 || id.length > 256 || /[/\\\u0000-\u001f]/.test(name + id)) throw new ClientError('invalid')
   return { type, name, id }
 }
+
+export const workspaceImage = /^\/(?:assets\/[a-zA-Z0-9_]{1,96}\.(?:png|jpe?g|svg|ico)|images\/logo\/[a-zA-Z0-9_-]{1,96}\.(?:png|svg)|favicon\.ico)$/
 
 export function assetPath(server: string, input: string): string {
   const base = new URL(serverUrl(server))
@@ -50,11 +52,23 @@ export function assetPath(server: string, input: string): string {
   if (target.origin !== base.origin || target.username || target.password) throw fail
   let path = target.pathname
   if (base.pathname !== '/' && path.startsWith(base.pathname + '/')) path = path.slice(base.pathname.length)
-  if (!/^\/(?:avatar|file-upload|ufs|emoji-custom|api\/v1\/rooms\.media)\//.test(path)) throw fail
+  if (!workspaceImage.test(path) && !/^\/(?:avatar|file-upload|video-preview|ufs|emoji-custom|custom-sounds|sounds|data-export|api\/v1\/rooms\.media)\//.test(path)) throw fail
   for (const param of [...target.searchParams.keys()]) {
     if (/^(?:rc_uid|rc_token|authToken|x-auth-token)$/i.test(param)) target.searchParams.delete(param)
   }
   return path + target.search
+}
+
+export function videoPoster(server: Pick<Server, 'build' | 'url'>, file: Pick<Attachment, 'kind' | 'url' | 'encryption' | 'id'>) {
+  if (file.kind !== 'video' || file.encryption) return
+  const release = /^\d+\.\d+\.\d+-r(\d+)$/.exec(server.build ?? '')
+  if (!release || Number(release[1]) < 22) return
+  try {
+    const path = assetPath(server.url, file.url).split('?')[0]!
+    const match = /^\/file-upload\/([^/]+)\/[^/]+$/.exec(path)
+    if (!match || file.id && decodeURIComponent(match[1]!) !== file.id) return
+    return path.replace('/file-upload/', '/video-preview/')
+  } catch { return }
 }
 
 export function externalLink(input: string) {

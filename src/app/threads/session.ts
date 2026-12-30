@@ -4,7 +4,7 @@ import { markThreadRead } from '../../domain/threads'
 import type { Workspace } from '../sessions/workspace'
 
 type Session = Pick<Workspace, 'state' | 'online' | 'server' | 'root' | 'room' | 'messages' | 'fetchMessage' |
-  'findRoom' | 'closedSession' | 'client' | 'disk' | 'feeds' | 'error'>
+  'findRoom' | 'closedSession' | 'client' | 'disk' | 'feeds' | 'error' | 'updateNotices'>
 
 export class ThreadSession {
   private generation = 0
@@ -68,6 +68,7 @@ export class ThreadSession {
       const room = this.session.findRoom(rid)
       if (room) {
         markThreadRead(room, id, lastReply)
+        if (!room.threadUnread.includes(id)) this.session.updateNotices(room.id, { kind: 'thread', thread: id })
         await this.session.disk?.saveRooms(this.state.rooms)
       }
     } catch (error) {

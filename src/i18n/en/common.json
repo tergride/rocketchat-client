@@ -1,4 +1,8 @@
 {
+  "fullscreenFailed": "Could not switch fullscreen mode. Focus the window and try again.",
+  "numberField": "Number field",
+  "increase": "Increase",
+  "decrease": "Decrease",
   "language": "Interface language",
   "system": "System default",
   "russian": "Русский",
@@ -48,5 +52,19 @@
   "newMessage": "New message",
   "quote": "Quote",
   "findPeople": "Find people and channels",
+  "play": "Play",
+  "pause": "Pause",
+  "seek": "Playback position",
+  "mute": "Mute",
+  "unmute": "Unmute",
+  "playback": "Playback settings",
+  "volume": "Volume",
+  "speed": "Speed",
+  "zoomIn": "Zoom in",
+  "zoomOut": "Zoom out",
+  "resetZoom": "Reset zoom",
+  "expand": "Full screen",
+  "shrink": "Exit full screen",
+  "playbackFailed": "Unable to play this file. Save it to open it on your device.",
   "closePanel": "Close panel"
 }

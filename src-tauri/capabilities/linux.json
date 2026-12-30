@@ -1,0 +1,6 @@
+{
+  "identifier": "linux-notifications",
+  "windows": ["main"],
+  "platforms": ["linux"],
+  "permissions": ["allow-device-notify", "allow-device-clear-notices", "allow-device-watch-notices"]
+}

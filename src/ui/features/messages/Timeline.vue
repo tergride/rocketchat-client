@@ -2,14 +2,16 @@
 import { quantity, t } from '@/i18n'
 import { ActionButton, CountBadge, IconButton, Spinner, TextDivider } from '@/ui/components'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ArrowDown, ArrowUp, CloudOff, Hash, LockKeyhole, RefreshCw, UploadCloud } from '@lucide/vue'
+import { ArrowDown, ArrowUp, CloudOff, LockKeyhole, RefreshCw, UploadCloud } from '@lucide/vue'
 import type { Message } from '@/domain/model'
-import { inTimeline } from '@/domain/history'
+
+import { hiddenEvent } from '@/domain/events'
 import { threadCount } from '@/domain/threads'
 import type { Workspace } from '@/app/sessions/workspace'
 import { useTimelineScroll } from '@/ui/composables/useTimelineScroll'
 import { useClient } from '@/ui/composables/useClient'
 import { dayLabel, sameDay } from '@/ui/shared/format'
+import RoomIcon from '@/ui/shared/RoomIcon.vue'
 import Composer from '../composer/Composer.vue'
 import MessageRow from './MessageRow.vue'
 import QueueItem from './QueueItem.vue'
@@ -32,10 +34,11 @@ const sync = computed(() => ws.feeds.sync.get(rid))
 const range = shallowRef(ws.feeds.position(rid, thread)?.range)
 const isolated = ref('')
 const oldest = computed(() => sync.value?.more ? sync.value.oldest : undefined)
-const belongs = (m: Message) => thread ? m.thread === thread : inTimeline(m)
+const belongs = (m: Message) => (thread ? m.thread === thread : ws.feeds.includes(m)) &&
+  !hiddenEvent(m.eventType, ws.server.hiddenEvents, room.value?.hiddenEvents)
 const messages = computed(() => {
   const view = range.value
-  return ws.feeds.get(rid).filter(m => {
+  return ws.feeds.timeline(rid).filter(m => {
     if (!belongs(m)) return false
     if (view) return m.time >= view.from && (!view.next || m.time <= view.to)
     if (thread) return !ws.online || !ws.state.threadMore || m.time >= ws.state.threadOldest || m.id === isolated.value
@@ -67,9 +70,9 @@ const arrivals = computed(() => {
   }
   return count
 })
-const pending = computed(() => ws.state.queue.filter(item => item.rid === rid && (thread ? item.thread === thread : !item.thread || item.mirror)))
+const pending = computed(() => ws.state.queue.filter(item => item.rid === rid && (thread ? item.thread === thread : !item.thread || item.mirror || ws.account.preferences.showThreadsInMainChannel)))
 const seeking = ref(false)
-const loading = computed(() => !!pagingAnchor.value || seeking.value || (thread ? ws.state.threadLoading : ws.feeds.loading.has(rid)))
+const loading = computed(() => !!pagingAnchor.value || seeking.value || (thread ? ws.state.threadLoading : ws.state.busy || ws.feeds.opening.has(rid) || ws.feeds.loading.has(rid)))
 const canLoadOlder = computed(() => range.value ? !!range.value.previous : thread ? ws.state.threadMore : sync.value?.more)
 const hasCache = computed(() => !thread && !range.value && ws.feeds.hasEarlier(rid))
 const more = computed(() => hasCache.value || ws.online && canLoadOlder.value)
@@ -91,7 +94,18 @@ const firstUnread = computed(() => unseen.value && !boundaryMissing.value &&
   messages.value.find(m => m.time > unseen.value && !m.system && m.author.id !== ws.user.id)?.id)
 const offerUnread = computed(() => !!unreadSince.value && !visited.value && !locked.value &&
   (!!firstUnread.value || boundaryMissing.value && ws.online))
+const unreadNavigation = ref<HTMLElement>()
+const overflow = ref(false)
+
+function measureOverflow() {
+  const view = scroller.value
+  if (!view) return
+  // Measuring against the full viewport keeps a short chat still when the read receipt arrives.
+  const available = view.clientHeight + (unreadNavigation.value?.offsetHeight ?? 0)
+  overflow.value = view.scrollHeight > available + 1
+}
 let observer: ResizeObserver | undefined
+let resizeFrame: number | undefined
 let initialized = false
 let scrolling = false
 let userMoved = false
@@ -104,7 +118,7 @@ function bindRow(message: Message, component: unknown) {
   else rows.delete(message.id)
 }
 function grouped(message: Message, previous?: Message) {
-  return previous && previous.author.id === message.author.id && !message.system && !previous.system &&
+  return previous && previous.author.id === message.author.id && previous.alias === message.alias && previous.private === message.private && !message.system && !previous.system &&
     message.id !== firstUnread.value && message.time - previous.time < 240000 && sameDay(message.time, previous.time)
     && !message.pinned && !message.starred && message.thread === previous.thread
 }
@@ -126,6 +140,7 @@ function markRead() {
       if (!target || !scroller.value || target.getBoundingClientRect().top < scroller.value.getBoundingClientRect().top) return
     }
     if (thread) { void ws.threads.readThread(thread); return }
+    if (ws.feeds.awaitingMessage(rid)) return
     if (current.unread || current.alert || current.mentions) void ws.rooms.read(current, true, 'visible')
   }, 450)
 }
@@ -161,6 +176,14 @@ function toBottom(explicit = false) {
     }
     markRead()
   })
+}
+
+function dismissPanel(event: MouseEvent) {
+  if (thread || !ws.state.panel || !ws.account.preferences.hideFlexTab || event.defaultPrevented || !event.detail) return
+  const target = event.target
+  if (!(target instanceof Element) || target.closest('a, button, input, select, textarea, label, video, audio, dialog, [contenteditable], [role="button"], [role="slider"], [role="link"]')) return
+  if (!document.getSelection()?.isCollapsed) return
+  ws.threads.closePanel()
 }
 
 function returnToLatest() {
@@ -206,6 +229,13 @@ async function recoverPosition(mid: string) {
   } finally { seeking.value = false }
 }
 
+function alignPage() {
+  const el = scroller.value
+  if (!el || !pagingAnchor.value) return
+  const top = scrollOffset(el, pagingAnchor.value)
+  if (top !== undefined && Math.abs(el.scrollTop - top) >= 1) el.scrollTop = top
+}
+
 function restore() {
   const el = scroller.value
   const saved = ws.feeds.position(rid, thread)
@@ -215,7 +245,7 @@ function restore() {
     if (top !== undefined) {
       userMoved = true
       bottom.value = false
-      el.scrollTop = top
+      if (Math.abs(el.scrollTop - top) >= 1) el.scrollTop = top
       updateViewport()
       return
     }
@@ -248,7 +278,7 @@ async function shift(direction: 'older' | 'newer') {
   pageOnScroll = false
   const request = latestRequest
   const anchor = firstVisible()
-  pagingAnchor.value = anchor?.mid ?? ''
+  pagingAnchor.value = anchor
   scrolling = true
   try {
     const view = range.value
@@ -275,7 +305,7 @@ async function shift(direction: 'older' | 'newer') {
     updateViewport()
     userMoved = true
   } finally {
-    pagingAnchor.value = ''
+    pagingAnchor.value = undefined
     scrolling = false
     seeking.value = false
     if (request !== latestRequest) restore()
@@ -286,7 +316,6 @@ async function shift(direction: 'older' | 'newer') {
     restore()
   } else remember()
 }
-let resizeFrame = 0
 let edgeFrame = 0
 let pageOnScroll = false
 function pointerScroll() {
@@ -308,7 +337,7 @@ function checkEdges() {
   cancelAnimationFrame(edgeFrame)
   edgeFrame = requestAnimationFrame(() => {
     const el = scroller.value
-    if (!pageOnScroll || !el || loading.value || scrolling || locked.value || el.scrollHeight <= el.clientHeight) return
+    if (!pageOnScroll || !el || loading.value || scrolling || el.scrollHeight <= el.clientHeight) return
     if (el.scrollTop < 64 && more.value) void shift('older')
     else if (el.scrollHeight - el.scrollTop - el.clientHeight < 64 && newer.value && ws.online) void shift('newer')
   })
@@ -343,7 +372,7 @@ async function reveal(id: string) {
 async function showMessage(id: string) {
   if (seeking.value || scrolling || !thread && ws.state.thread || !scroller.value) return
   const message = ws.feeds.get(rid).find(m => m.id === id)
-  if (!message || !(thread ? message.thread === thread : inTimeline(message))) return
+  if (!message || !(thread ? message.thread === thread : ws.feeds.includes(message))) return
   seeking.value = true
   try {
     if (!messages.value.some(m => m.id === id)) {
@@ -390,7 +419,7 @@ async function goToUnread() {
 }
 
 async function editLast() {
-  const last = messages.value.findLast(m => m.author.id === ws.user.id && m.text && !m.system && (!m.encrypted || m.unlocked && !m.attachments.length))
+  const last = messages.value.findLast(m => m.author.id === ws.user.id && ws.actions.allowed(m).edit)
   if (!ws.online || !last) return
   if (!rows.has(last.id)) await reveal(last.id)
   rows.get(last.id)?.edit()
@@ -401,7 +430,21 @@ function drop(event: DragEvent) {
 }
 function quote(message: Message) { composer.value?.quote(message) }
 
-watch(() => [messages.value.at(-1)?.id, pending.value.length, loading.value, ws.state.connection], async () => {
+watch(() => messages.value.length > 0, ready => {
+  if (!ready || !scroller.value || ws.state.jumpTo) return
+  const saved = ws.feeds.position(rid, thread)
+  const pos = saved ? messages.value.findIndex(m => m.id === saved.mid) : messages.value.length - 1
+  if (pos >= 0) include(pos)
+}, { flush: 'pre' })
+
+function layoutChanged() {
+  measureOverflow()
+  if (!initialized || ws.state.jumpTo) return
+  if (pagingAnchor.value) alignPage()
+  else restore()
+}
+watch([total, () => messages.value[0]?.id], layoutChanged, { flush: 'post' })
+watch([() => messages.value.at(-1)?.id, () => pending.value.length, loading, () => ws.state.connection], async () => {
   await nextTick()
   if (ws.state.jumpTo) await showMessage(ws.state.jumpTo)
   else restore()
@@ -422,16 +465,20 @@ onMounted(async () => {
   await nextTick()
   if (!body.value || !scroller.value) return
   const saved = ws.feeds.position(rid, thread)
-  if (saved) {
-    const pos = messages.value.findIndex(m => m.id === saved.mid)
+  if (messages.value.length) {
+    const pos = saved ? messages.value.findIndex(m => m.id === saved.mid) : messages.value.length - 1
     if (pos >= 0) include(pos)
     await nextTick()
   }
   if (!body.value || !scroller.value) return
   initialized = true
+  measureOverflow()
   observer = new ResizeObserver(() => {
-    cancelAnimationFrame(resizeFrame)
-    resizeFrame = requestAnimationFrame(restore)
+    // Showing unread actions resizes the viewport that triggered this observation.
+    resizeFrame ??= requestAnimationFrame(() => {
+      resizeFrame = undefined
+      layoutChanged()
+    })
   })
   if (body.value) observer.observe(body.value)
   if (scroller.value) observer.observe(scroller.value)
@@ -442,10 +489,10 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   initialized = false
-  cancelAnimationFrame(resizeFrame)
   cancelAnimationFrame(edgeFrame)
   ws.feeds.savePosition(rid)
   observer?.disconnect()
+  if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
   clearTimeout(reader)
   clearTimeout(flashTimer)
   window.removeEventListener('focus', markRead)
@@ -459,27 +506,34 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
     <div v-if="dragging" class="drop" @dragleave="dragging = false"><UploadCloud class="lg"/> {{ t('chat.drop') }}</div>
     <div v-if="!ws.online && !ws.state.busy" class="banner">
       <CloudOff class="sm"/> {{ t('chat.offline') }}
-      <button class="link" @click="ws.reconnect()">{{ t('common.retry') }}</button>
+      <ActionButton variant="link" @click="ws.reconnect()">{{ t('common.retry') }}</ActionButton>
     </div>
-    <div v-else-if="ws.feeds.stale.has(rid)" class="banner">{{ t('chat.unverified') }} <button class="link" @click="ws.feeds.refresh(rid)"><RefreshCw class="sm"/> {{ t('chat.refresh') }}</button></div>
-    <div v-if="offerUnread" class="unread-actions">
-      <button class="link" :disabled="loading" @click="goToUnread"><Spinner v-if="seeking" class="sm"/><ArrowUp v-else class="sm"/> {{ t('chat.firstUnread') }}</button>
-      <button class="link" :disabled="loading" @click="returnToLatest">{{ t('chat.latest') }}</button>
+    <div v-else-if="locked && messages.length" class="banner">
+      <LockKeyhole class="sm"/>
+      <span class="grow">{{ t(room?.keyState === 'waiting' ? 'chat.needRoomKey' : 'chat.mixedHistory') }}</span>
+      <ActionButton v-if="ws.encryption" variant="link" @click="app.dialog('encryption')">
+        {{ room?.keyState === 'waiting' ? t('chat.roomKey') : t('security.unlock') }}
+      </ActionButton>
+    </div>
+    <div v-else-if="ws.feeds.stale.has(rid)" class="banner">{{ t('chat.unverified') }} <ActionButton variant="link" @click="ws.feeds.refresh(rid)"><RefreshCw class="sm"/> {{ t('chat.refresh') }}</ActionButton></div>
+    <div v-if="offerUnread && (boundaryMissing || newer || overflow)" ref="unreadNavigation" class="unread-actions">
+      <ActionButton variant="link" :disabled="loading" @click="goToUnread"><Spinner v-if="seeking" class="sm"/><ArrowUp v-else class="sm"/> {{ t('chat.firstUnread') }}</ActionButton>
+      <ActionButton variant="link" :disabled="loading" @click="returnToLatest">{{ t('chat.latest') }}</ActionButton>
     </div>
     <div class="timeline-wrap grow">
-      <div ref="scroller" class="timeline scroll" role="log" :aria-live="bottom ? 'polite' : 'off'" :aria-label="thread ? t('chat.replies') : t('chat.timeline')" tabindex="0" @scroll.passive="onScroll"
+      <div ref="scroller" class="timeline scroll" role="log" :aria-live="bottom ? 'polite' : 'off'" :aria-label="thread ? t('chat.replies') : t('chat.timeline')" tabindex="0" @scroll.passive="onScroll" @click="dismissPanel"
         @wheel.passive="userScroll" @pointerdown="pointerScroll" @touchmove.passive="userScroll" @keydown.self="onScrollKey">
         <div ref="body" class="messages">
           <template v-if="thread && ws.root">
             <MessageRow :ws="ws" :message="ws.root" root @quote="quote"/>
             <TextDivider class="separator thread-split">{{ messages.length ? t('chat.repliesOn', { date: dayLabel(messages[0]!.time) }) : t('chat.replies') }}</TextDivider>
           </template>
-          <div v-if="loading && !messages.length || more && !locked" class="history-control">
-            <button v-if="more" class="link" :disabled="loading" @click="shift('older')"><Spinner v-if="loading" class="sm"/> {{ t('chat.older') }}</button>
+          <div v-if="loading && !messages.length || more" class="history-control">
+            <ActionButton variant="link" v-if="more" :disabled="loading" @click="shift('older')"><Spinner v-if="loading" class="sm"/> {{ t('chat.older') }}</ActionButton>
             <Spinner v-else :label="t('chat.loading')"/>
           </div>
           <div v-if="!messages.length && !loading && (!pending.length || locked)" class="empty">
-            <div v-if="!thread" class="pictogram"><LockKeyhole v-if="room?.encrypted"/><Hash v-else/></div>
+            <div v-if="!thread" class="pictogram"><RoomIcon :room="room"/></div>
             <template v-if="locked">
               <h3>{{ t('chat.encryptedRoom') }}</h3>
               <p v-if="room?.keyState === 'waiting'">{{ t('chat.needRoomKey') }}</p>
@@ -493,7 +547,7 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
             <template v-else>
               <h3>{{ thread ? t('chat.startThread') : t('chat.empty') }}</h3>
               <p v-if="!thread && !room?.readOnly">{{ t('chat.first') }}</p>
-              <button v-if="!thread" class="link" @click="ws.feeds.refresh(rid)">{{ t('chat.refresh') }}</button>
+              <ActionButton variant="link" v-if="!thread" @click="ws.feeds.refresh(rid)">{{ t('chat.refresh') }}</ActionButton>
             </template>
           </div>
           <div ref="list" class="message-list" :style="{ height: total + 'px' }">
@@ -507,7 +561,7 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
             </div>
           </div>
           <div v-if="ws.online && newer" class="history-control">
-            <button class="link" :disabled="loading" @click="shift('newer')">{{ t('chat.newer') }}</button>
+            <ActionButton variant="link" :disabled="loading" @click="shift('newer')">{{ t('chat.newer') }}</ActionButton>
           </div>
           <QueueItem v-for="post of newer ? [] : pending" :key="post.id" :ws="ws" :post="post"/>
         </div>
@@ -541,12 +595,12 @@ defineExpose({ quote, focus: () => composer.value?.focus() })
 .unread::before,.unread::after { background: var(--accent-line); }
 .banner { font-size: var(--text-caption); display: flex; padding: var(--space-8) var(--space-12); align-items: center;
   justify-content: center; gap: var(--space-8); background: var(--warn-bg); color: var(--warn); flex-wrap: wrap; }
-.down { z-index: 3; position: absolute; right: var(--gutter); bottom: var(--space-8); background: var(--canvas);
+.timeline-wrap :deep(.down) { z-index: 3; position: absolute; right: var(--gutter); bottom: var(--space-8); background: var(--canvas);
   border: var(--border-line); box-shadow: var(--shadow);
   color: var(--accent-text); width: auto; min-width: var(--room-symbol); height: var(--room-symbol);
   padding: 0 var(--space-8); gap: var(--space-4); border-radius: var(--radius-surface); }
 @media (pointer: coarse) {
-  .down { min-width: var(--control-lg); height: var(--control-lg); }
+  .timeline-wrap :deep(.down) { min-width: var(--control-lg); height: var(--control-lg); }
 }
 .drop { position: absolute; z-index: 6; inset: var(--space-10);
   background: color-mix(in srgb,var(--accent-bg) 92%, transparent); display: flex; align-items: center;

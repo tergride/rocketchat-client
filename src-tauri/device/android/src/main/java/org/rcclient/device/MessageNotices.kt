@@ -11,6 +11,7 @@ import app.tauri.annotation.InvokeArg
 class NoticeArgs {
     lateinit var account: String
     var id: Int = 0
+    var ids: List<Int>? = null
     var ticket: String? = null
     var title: String = ""
     var body: String = ""
@@ -22,13 +23,28 @@ class NoticeArgs {
 
 internal class MessageNotices(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
+
+    private fun channel(silent: Boolean) = if (silent) "rc_silent" else "rc_messages"
+
+    fun enabled() = manager.areNotificationsEnabled()
+
+    fun blocked(silent: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return manager.getNotificationChannel(channel(silent))?.importance == NotificationManager.IMPORTANCE_NONE
+    }
+
     private fun tag(account: String): String {
         require(account.matches(Regex("[a-f0-9]{64}")))
         return "rc-" + account
     }
 
-    fun clear(account: String) {
+    fun clear(account: String, ids: List<Int>?) {
         val target = tag(account)
+        if (ids != null) {
+            require(ids.size <= 256 && ids.all { it >= 2 })
+            ids.forEach { manager.cancel(target, it) }
+            return
+        }
         for (notice in manager.activeNotifications) {
             if (notice.tag == target) manager.cancel(target, notice.id)
         }
@@ -36,8 +52,8 @@ internal class MessageNotices(private val context: Context) {
 
     fun show(args: NoticeArgs) {
         require(args.id > 0 && args.title.isNotBlank())
-        check(manager.areNotificationsEnabled())
-        val channel = if (args.silent) "rc_silent" else "rc_messages"
+        check(enabled())
+        val channel = channel(args.silent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val level = if (args.silent) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT
             manager.createNotificationChannel(NotificationChannel(channel, args.channelName, level))

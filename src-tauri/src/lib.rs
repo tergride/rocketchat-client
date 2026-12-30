@@ -2,13 +2,26 @@
 mod desktop;
 #[cfg(target_os = "android")]
 mod device;
+#[cfg(target_os = "linux")]
+#[path = "linux_notices.rs"]
+mod device;
 #[cfg(windows)]
 #[path = "windows_notices.rs"]
 mod device;
+#[cfg(target_os = "macos")]
+#[path = "macos_notices/mod.rs"]
+mod device;
 mod downloads;
+#[cfg(any(windows, target_os = "linux"))]
+mod graphics;
+#[cfg(all(test, not(target_os = "macos")))]
+#[path = "macos_notices/identity.rs"]
+mod mac_notice_ids;
 mod net;
 #[cfg(desktop)]
 mod session;
+#[cfg(desktop)]
+mod sign_in;
 mod updates;
 mod uploads;
 mod vault;
@@ -39,10 +52,30 @@ pub fn run() {
             } else {
                 None
             };
+            #[cfg(desktop)]
+            if sign_in::is_window(view.label()) {
+                return !client_url(url, dev) && sign_in::external(url);
+            }
             client_url(url, dev)
         })
         .build();
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let context = {
+        let mut context = context;
+        // The main WebView needs the saved rendering preference before creation.
+        for window in &mut context.config_mut().app.windows {
+            if window.label == "main" {
+                window.create = false;
+            }
+        }
+        context
+    };
     let app = tauri::Builder::default();
+    #[cfg(any(windows, target_os = "linux"))]
+    let app = app.setup(graphics::setup);
+    #[cfg(target_os = "macos")]
+    let app = app.manage(device::Listener::default()).setup(device::setup);
     #[cfg(desktop)]
     let app = app
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -54,17 +87,21 @@ pub fn run() {
     let app = app
         .plugin(navigation)
         .manage(net::Network::new().expect("HTTP client unavailable"))
+        .manage(downloads::AssetRequests::default())
         .manage(uploads::Uploads::default());
     #[cfg(target_os = "android")]
     let app = app.plugin(tauri_plugin_rc_device::init());
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let app = app.manage(device::Listener::default());
     app.invoke_handler(tauri::generate_handler![
+        #[cfg(any(windows, target_os = "linux"))]
+        graphics::hardware_acceleration,
         updates::check_update,
         #[cfg(desktop)]
         updates::install_update,
         net::api_request,
-        net::asset_request,
+        downloads::asset_request,
+        downloads::cancel_asset_request,
         downloads::save_asset,
         uploads::upload_start,
         uploads::upload_chunk,
@@ -72,20 +109,30 @@ pub fn run() {
         vault::vault_read,
         vault::vault_write,
         #[cfg(desktop)]
+        sign_in::open_login_window,
+        #[cfg(desktop)]
+        sign_in::close_login_window,
+        #[cfg(desktop)]
         desktop::tray_available,
         #[cfg(desktop)]
         desktop::configure_tray,
+        #[cfg(desktop)]
+        desktop::quit_app,
         #[cfg(desktop)]
         session::session_locked,
         #[cfg(target_os = "android")]
         device::device_status,
         #[cfg(target_os = "android")]
         device::device_background,
-        #[cfg(any(windows, target_os = "android"))]
+        #[cfg(target_os = "android")]
+        device::device_video_fullscreen,
+        #[cfg(target_os = "macos")]
+        device::device_notice_permission,
+        #[cfg(any(desktop, target_os = "android"))]
         device::device_notify,
-        #[cfg(any(windows, target_os = "android"))]
+        #[cfg(any(desktop, target_os = "android"))]
         device::device_clear_notices,
-        #[cfg(any(windows, target_os = "android"))]
+        #[cfg(any(desktop, target_os = "android"))]
         device::device_watch_notices
     ])
     .plugin(tauri_plugin_dialog::init())
@@ -93,7 +140,7 @@ pub fn run() {
     .plugin(tauri_plugin_notification::init())
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_websocket::init())
-    .build(tauri::generate_context!())
+    .build(context)
     .expect("client could not start")
     .run(|_app, _event| {
         #[cfg(target_os = "macos")]

@@ -26,11 +26,32 @@ fn validate_name(name: &str) -> bool {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CustomFields {
+    #[serde(rename = "_id")]
+    id: Option<String>,
+    name: String,
+    aliases: Option<String>,
+}
+
+fn custom_target(path: &str) -> Option<(&'static str, bool)> {
+    match path {
+        "/api/v1/assets.setAsset" => Some(("asset", false)),
+        "/api/v1/emoji-custom.create" => Some(("emoji", false)),
+        "/api/v1/emoji-custom.update" => Some(("emoji", true)),
+        "/api/v1/custom-sounds.create" => Some(("sound", false)),
+        "/api/v1/custom-sounds.update" => Some(("sound", true)),
+        _ => None,
+    }
+}
+
+#[derive(serde::Deserialize)]
 pub struct UploadFile {
     name: String,
     mime: String,
     size: u64,
     content: Option<String>,
+    fields: Option<CustomFields>,
 }
 
 #[tauri::command]
@@ -46,30 +67,78 @@ pub async fn upload_start(
         mime,
         size,
         content: metadata,
+        fields,
     } = file;
-    if !call.path.starts_with("/api/v1/rooms.media/") || !validate_name(&name) || size == 0 {
+    let avatar = call.path == "/api/v1/users.setAvatar";
+    let custom = custom_target(&call.path);
+    let mut form = multipart::Form::new();
+    let field = match (custom, fields) {
+        (Some((field, update)), Some(data)) => {
+            if metadata.is_some()
+                || data.name.trim().is_empty()
+                || data.name.len() > 1024
+                || data.id.is_some() != update
+                || (!update && size == 0)
+                || (field == "asset"
+                    && (data.name.len() > 96
+                        || !data
+                            .name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')))
+                || (field == "sound" && size > 5 * 1024 * 1024)
+            {
+                return Err("invalid-upload");
+            }
+            if let Some(item) = data.id {
+                if !validate_name(&item) {
+                    return Err("invalid-upload");
+                }
+                form = form.text("_id", item);
+            }
+            if let Some(aliases) = data.aliases {
+                if field != "emoji" || aliases.len() > 32768 {
+                    return Err("invalid-upload");
+                }
+                form = form.text("aliases", aliases);
+            }
+            form = form.text(
+                if field == "asset" {
+                    "assetName"
+                } else {
+                    "name"
+                },
+                data.name,
+            );
+            field
+        }
+        (None, None) if avatar && size > 0 => "image",
+        (None, None) if call.path.starts_with("/api/v1/rooms.media/") && size > 0 => "file",
+        _ => return Err("invalid-upload"),
+    };
+    if size > 0 && !validate_name(&name) {
         return Err("invalid-upload");
     }
     let req = request(&net, &call, Method::POST, false)?;
     // Bound the bytes waiting for the network, even when sending large videos.
     let (tx, rx) = mpsc::channel::<Bytes>(2);
-    let content = stream::unfold(rx, |mut rx| async move {
-        rx.recv()
-            .await
-            .map(|chunk| (Ok::<_, std::io::Error>(chunk), rx))
-    });
-    let part = multipart::Part::stream_with_length(Body::wrap_stream(content), size)
-        .file_name(name)
-        .mime_str(&mime)
-        .map_err(|_| "invalid-upload")?;
-    let mut form = multipart::Form::new();
+    if size > 0 {
+        let content = stream::unfold(rx, |mut rx| async move {
+            rx.recv()
+                .await
+                .map(|chunk| (Ok::<_, std::io::Error>(chunk), rx))
+        });
+        let part = multipart::Part::stream_with_length(Body::wrap_stream(content), size)
+            .file_name(name)
+            .mime_str(&mime)
+            .map_err(|_| "invalid-upload")?;
+        form = form.part(field, part);
+    }
     if let Some(value) = metadata {
         if value.len() > 32768 {
             return Err("invalid-upload");
         }
-        form = form.text("content", value);
+        form = form.text(if avatar { "service" } else { "content" }, value);
     }
-    let form = form.part("file", part);
     let mut active = uploads.0.lock().map_err(|_| "upload-error")?;
     if active.contains_key(&id) || active.len() >= 16 {
         return Err("busy");
@@ -186,6 +255,25 @@ mod tests {
         assert!(chunk_data(&mobile("###"), None).is_err());
         assert!(chunk_data(&mobile(&"A".repeat(1_398_104)), None).is_err());
         assert!(chunk_data(&InvokeBody::Raw(vec![1; 1024 * 1024 + 1]), Some("upload")).is_err());
+    }
+
+    #[test]
+    fn only_resource_updates_allow_multipart_without_a_file() {
+        assert_eq!(
+            custom_target("/api/v1/emoji-custom.update"),
+            Some(("emoji", true))
+        );
+        assert_eq!(
+            custom_target("/api/v1/custom-sounds.create"),
+            Some(("sound", false))
+        );
+        assert_eq!(
+            custom_target("/api/v1/assets.setAsset"),
+            Some(("asset", false))
+        );
+        assert_eq!(custom_target("/api/v1/assets.unsetAsset"), None);
+        assert_eq!(custom_target("/api/v1/emoji-custom.delete"), None);
+        assert_eq!(custom_target("/api/v1/emoji-custom.update/other"), None);
     }
 
     #[test]

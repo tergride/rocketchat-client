@@ -1,3 +1,7 @@
+import emojibase from 'emojibase-data/en/shortcodes/emojibase.json'
+import joypixels from 'emojibase-data/en/shortcodes/joypixels.json'
+import { parseTimestamp, type MessageTimestamp } from './timestamp'
+import { emoticons } from './emoticons'
 import { externalLink } from './urls'
 
 export const emoji: Record<string, string> = {
@@ -11,42 +15,169 @@ export const emoji: Record<string, string> = {
   ':flag_white:': '🏳️', ':handshake:': '🤝', ':raised_hands:': '🙌', ':v:': '✌️', ':-1:': '👎', ':x:': '❌',
 }
 export const commonReactions = [':+1:', ':heart:', ':fire:', ':joy:', ':tada:', ':eyes:', ':white_check_mark:', ':pray:']
-export const asEmoji = (code: string) => Object.hasOwn(emoji, code) ? emoji[code]! : code
+const shortcodes = new Map<string, string>()
+// Rocket.Chat prefers JoyPixels names when two dictionaries disagree.
+for (const dataset of [emojibase, joypixels]) {
+  for (const [hex, aliases] of Object.entries(dataset)) {
+    const raw = String.fromCodePoint(...hex.split('-').map(part => parseInt(part, 16)))
+    const glyph = /^\p{Emoji}$/u.test(raw) && !/\p{Emoji_Presentation}/u.test(raw) ? raw + '\uFE0F' : raw
+    for (const alias of [aliases].flat()) shortcodes.set(':' + alias + ':', glyph)
+  }
+}
+for (const [code, glyph] of Object.entries(emoji)) shortcodes.set(code, glyph)
 
-export interface Span {
-  type: 'text' | 'strong' | 'em' | 'del' | 'code' | 'pre' | 'quote' | 'mention' | 'link'
-  value: string
-  href?: string
+export const asEmoji = (code: string) => shortcodes.get(code) ?? code
+
+const candidates = new Map<string, string>()
+const normalizeEmoji = (glyph: string) => glyph.replaceAll('\uFE0F', '')
+for (const [code, glyph] of shortcodes) candidates.set(normalizeEmoji(glyph), code)
+for (const [hex, aliases] of Object.entries(joypixels)) {
+  const code = ':' + [aliases].flat()[0] + ':'
+  const value = asEmoji(code)
+  if (value !== code && normalizeEmoji(value) === normalizeEmoji(String.fromCodePoint(...hex.split('-').map(part => parseInt(part, 16))))) {
+    candidates.set(normalizeEmoji(value), code)
+  }
+}
+for (const code of commonReactions) candidates.set(normalizeEmoji(asEmoji(code)), code)
+
+export const emojiCode = (value: string) => candidates.get(normalizeEmoji(value))
+
+export function applySkinTone(code: string, tone: number) {
+  if (!tone || !shortcodes.has(code)) return code
+  const alternate = code.slice(0, -1) + '_tone' + tone + ':'
+  if (shortcodes.has(alternate)) return alternate
+  const glyph = normalizeEmoji(asEmoji(code))
+  const first = Array.from(glyph)[0]
+  if (!first || /\p{Emoji_Modifier}/u.test(glyph) || !/\p{Emoji_Modifier_Base}/u.test(first)) return code
+  return candidates.get(first + String.fromCodePoint(0x1f3fa + tone) + glyph.slice(first.length)) ?? code
 }
 
-// Parse a bounded subset into text nodes. No server string becomes HTML or a component name.
-const inline = /```(?:[\w+-]*\n)?([\s\S]*?)```|`([^`\n]+)`|^> ([^\n]+)|\[([^\]\n]{1,256})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"`]+)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|(?<!\w)_([^_\n]+)_(?!\w)|~([^~\n]+)~|(?<![\p{Letter}\d])([@#][\p{Letter}\d_.-]+)|(:[+\w-]{1,40}:)/gmu
 
-export function spans(value: string, quoteLabel: string) {
-  const values: Span[] = []
-  let index = 0
-  for (const match of value.matchAll(inline)) {
-    if (values.length > 2000) break
-    if (match.index > index) values.push({ type: 'text', value: value.slice(index, match.index) })
-    const [whole, pre, code, quote, caption, href, url, bold, strong, em, del, mention, symbol] = match
-    index = match.index + whole.length
-    if (pre !== undefined) values.push({ type: 'pre', value: pre })
-    else if (code) values.push({ type: 'code', value: code })
-    else if (quote) values.push({ type: 'quote', value: quote })
-    else if (url || href) {
-      const link = (url || href || '').replace(/[.,!?;:]+$/, '')
-      const safe = externalLink(link)
-      if (!safe) values.push({ type: 'text', value: whole })
-      else {
-        values.push({ type: 'link', value: caption?.trim() || (caption ? quoteLabel : link), href: safe })
-        if (url && link.length < url.length) values.push({ type: 'text', value: url.slice(link.length) })
-      }
-    } else if (bold || strong) values.push({ type: 'strong', value: (bold || strong)! })
-    else if (em) values.push({ type: 'em', value: em })
-    else if (del) values.push({ type: 'del', value: del })
-    else if (mention) values.push({ type: 'mention', value: mention })
-    else values.push({ type: 'text', value: symbol ? asEmoji(symbol) : whole })
+const customPattern = /(:[\p{L}\p{M}\p{N}_+.-]{1,96}:)/u
+export const customCode = (code: string) => !shortcodes.has(code) && customPattern.exec(code)?.[0] === code
+export const emojiParts = (text: string) => text.includes(':') ? text.split(customPattern) : [text]
+
+export function findEmoji(value: string) {
+  const query = value.trim().toLowerCase().replace(/^:|:$/g, '')
+  if (!query) return []
+  const matches = new Map<string, string>()
+  const exact = ':' + query + ':'
+  const first = shortcodes.get(exact)
+  if (first) matches.set(first, exact)
+  for (const [code, glyph] of shortcodes) {
+    if ((code.includes(query) || glyph === query) && !matches.has(glyph)) matches.set(glyph, code)
+    if (matches.size === 48) break
   }
-  if (index < value.length) values.push({ type: 'text', value: value.slice(index) })
-  return values
+  return [...matches.values()]
+}
+
+const clusters = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : undefined
+const emojiCluster = /^(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|[#*0-9]\uFE0F?\u20E3)/u
+
+export function onlyEmoji(value: string) {
+  if (value.length > 512) return false
+  let count = 0
+  for (const token of emojiParts(value)) {
+    if (customCode(token) || shortcodes.has(token)) count++
+    else for (const { segment } of clusters?.segment(token) ?? Array.from(token, segment => ({ segment }))) {
+      if (!segment.trim()) continue
+      if (!emojiCluster.test(segment) || ++count > 3) return false
+    }
+    if (count > 3) return false
+  }
+  return count > 0
+}
+
+export interface Span {
+  type: 'text' | 'strong' | 'em' | 'del' | 'code' | 'pre' | 'quote' | 'mention' | 'link' | 'marker' | 'math' | 'timestamp'
+  value: string
+  href?: string
+  children?: Span[]
+  language?: string
+  display?: boolean
+  timestamp?: MessageTimestamp
+}
+
+export interface MarkupOptions {
+  useEmojis?: boolean
+  convertAsciiEmoji?: boolean
+  katex?: { parenthesis: boolean; dollar: boolean }
+}
+
+const inline = new RegExp([
+  /^(?:[*+-]|\d{1,9}\.)[ \t]+/u,
+  /```(?:(?<language>[\w+.#-]{0,40})\n)?(?<pre>[\s\S]*?)```|`(?<code>[^`\n]+)`/u,
+  /^> (?<quote>[^\n]+)/u,
+  /\[(?<caption>[^\]\n]{1,256})\]\((?<href>https?:\/\/[^\s)]+)\)/u,
+  /(?<url>https?:\/\/[^\s<>"`]+)/u,
+  /(?<stamp><t:[\dTtZDFdfR.:+-]{4,40}>)/u,
+  /(?<formula>\\\([^\n]{1,2048}?\\\)|\\\[[\s\S]{1,4096}?\\\]|\$\$[^$]{1,4096}\$\$|\$[^$\n]{1,2048}\$)/u,
+  /\\(?<escaped>[*_`~$#@.]|<t:[\dTtZDFdfR.:+-]{4,40}>)/u,
+  /\*\*(?<bold>[^*\n]+)\*\*|\*(?<strong>[^*\n]+)\*/u,
+  /(?<!\w)(?<italics>_{1,2})(?<em>(?:[^_\n]|(?<=[a-zA-Z0-9])_(?=[a-zA-Z0-9]))+)\k<italics>(?!\w)/u,
+  /(?<strike>~{1,2})(?<del>[^~\n]+)\k<strike>/u,
+  /(?<![\p{Letter}\d])(?<mention>[@#][\p{Letter}\d_-][\p{Letter}\d_.-]{0,127})/u,
+  /(?<symbol>:[+\w-]{1,96}:)/u,
+].map(rule => rule.source).join('|'), 'gmu')
+
+// Rendering uses a fixed set of components. A shared limit bounds work across nested emphasis and quotes.
+export function spans(value: string, quoteLabel: string, options: MarkupOptions = {}): Span[] {
+  let remaining = 2000
+  let formulas = 24
+  const renderEmoji = options.useEmojis !== false
+  function parse(input: string, depth: number) {
+    const values: Span[] = []
+    const plain = (text: string) => {
+      if (!text) return
+      values.push({ type: 'text', value: renderEmoji && options.convertAsciiEmoji ? emoticons(text) : text })
+    }
+    let index = 0
+    for (const match of input.matchAll(inline)) {
+      if (--remaining < 0) break
+      const whole = match[0]
+      if (match.index > index) plain(input.slice(index, match.index))
+      const { pre, language, code, quote, caption, href, url, bold, strong, em, del, mention, symbol, stamp, formula, escaped } = match.groups!
+      index = match.index + whole.length
+      if (/^(?:[*+-]|\d{1,9}\.)[ \t]+$/.test(whole)) values.push({ type: 'marker', value: /^\d/.test(whole) ? whole : '• ' })
+      else if (pre !== undefined) values.push({ type: 'pre', value: pre, language: language?.toLowerCase() || undefined })
+      else if (code) values.push({ type: 'code', value: code })
+      else if (escaped) values.push({ type: 'text', value: escaped })
+      else if (stamp) {
+        const timestamp = parseTimestamp(stamp)
+        if (timestamp) values.push({ type: 'timestamp', value: stamp, timestamp })
+        else plain(stamp)
+      } else if (formula) {
+        const dollar = formula.startsWith('$')
+        const display = formula.startsWith('$$') || formula.startsWith('\\[')
+        const width = dollar && !display ? 1 : 2
+        if ((dollar ? options.katex?.dollar : options.katex?.parenthesis) && --formulas >= 0) {
+          values.push({ type: 'math', value: formula.slice(width, -width), display })
+        } else plain(formula)
+      } else if (url || href) {
+        const link = href || (url || '').replace(/[.,!?;:]+$/, '')
+        const safe = externalLink(link)
+        if (!safe) plain(whole)
+        else {
+          values.push({ type: 'link', value: caption?.trim() || (caption ? quoteLabel : link), href: safe })
+          if (url && link.length < url.length) plain(url.slice(link.length))
+        }
+      } else if (quote || bold || strong || em || del) {
+        const content = (quote || bold || strong || em || del)!
+        if (!quote && !content.trim()) {
+          plain(whole)
+          continue
+        }
+        const type = quote ? 'quote' : em ? 'em' : del ? 'del' : 'strong'
+        const children = depth < 6 ? parse(content, depth + 1) : [{ type: 'text' as const, value: content }]
+        values.push({ type, value: children.map(child => child.value).join(''), children })
+      } else if (mention) {
+        const name = mention.replace(/\.+$/, '')
+        values.push({ type: 'mention', value: name })
+        plain(mention.slice(name.length))
+      } else plain(symbol && renderEmoji ? asEmoji(symbol) : whole)
+    }
+    plain(input.slice(index))
+    return values
+  }
+  return parse(value, 0)
 }

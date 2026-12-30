@@ -5,6 +5,7 @@
   "permissions": [
     "allow-device-status",
     "allow-device-background",
+    "allow-device-video-fullscreen",
     "allow-device-notify",
     "allow-device-clear-notices",
     "allow-device-watch-notices"

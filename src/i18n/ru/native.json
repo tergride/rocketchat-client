@@ -1,4 +1,5 @@
 {
+  "activity": "Есть новые сообщения",
   "open": "Открыть Rocket.Chat Client",
   "quit": "Завершить работу",
   "unread": "Непрочитанных: {count}",

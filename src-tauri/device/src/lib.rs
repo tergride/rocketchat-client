@@ -18,6 +18,18 @@ struct Entry {
 pub struct Status {
     network: String,
     locked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery: Option<DeliveryStatus>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeliveryStatus {
+    enabled: bool,
+    messages_blocked: bool,
+    silent_blocked: bool,
+    service: bool,
+    restricted: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -50,9 +62,16 @@ impl<R: Runtime> Device<R> {
             .map_err(|_| "vault-unavailable")
     }
 
-    pub async fn status(&self) -> Result<Status, &'static str> {
+    pub async fn status(&self, diagnostics: bool) -> Result<Status, &'static str> {
         self.0
-            .run_mobile_plugin_async("status", json!({}))
+            .run_mobile_plugin_async("status", json!({ "diagnostics": diagnostics }))
+            .await
+            .map_err(|_| "device-unavailable")
+    }
+
+    pub async fn video_fullscreen(&self, fullscreen: bool) -> Result<(), &'static str> {
+        self.0
+            .run_mobile_plugin_async("videoFullscreen", json!({ "fullscreen": fullscreen }))
             .await
             .map_err(|_| "device-unavailable")
     }
@@ -79,9 +98,9 @@ impl<R: Runtime> Device<R> {
             .map_err(|_| "notification-unavailable")
     }
 
-    pub async fn clear(&self, account: String) -> Result<(), &'static str> {
+    pub async fn clear(&self, account: String, ids: Option<Vec<i32>>) -> Result<(), &'static str> {
         self.0
-            .run_mobile_plugin_async("clearNotices", json!({ "account": account }))
+            .run_mobile_plugin_async("clearNotices", json!({ "account": account, "ids": ids }))
             .await
             .map_err(|_| "notification-unavailable")
     }

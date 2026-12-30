@@ -22,9 +22,11 @@ const agreed = ref(false)
 const busy = ref(false)
 const error = ref('')
 const result = ref('')
+const replacing = ref('')
 const changeRoom = ref<{ id: string; enabled: boolean }>()
 
 function page(value: Mode) {
+  replacing.value = ''
   mode.value = value
   changeRoom.value = undefined
   error.value = result.value = current.value = passphrase.value = confirm.value = code.value = ''
@@ -96,6 +98,16 @@ function share() {
     result.value = count ? t('security.shared', { count }) : t('security.nobody')
   })
 }
+function replaceKey() {
+  const rid = replacing.value
+  if (!rid || ws.room?.id !== rid) return
+  return act(async () => {
+    replacing.value = ''
+    await ws.resetRoomKey(rid)
+    result.value = t('security.keyChanged')
+  })
+}
+
 function confirmChange() {
   const action = changeRoom.value
   if (!action || action.id !== ws.room?.id) return
@@ -128,8 +140,19 @@ onMounted(lookup)
           <ActionButton variant="primary" :disabled="busy || !ws.online" @click="prepare">{{ t('security.request') }}</ActionButton>
         </template>
       </Notice>
-      <div v-if="ws.room && ws.room.type !== 'c' && !ws.room.federated && !ws.room.archived && ws.server.encryption?.enabled" class="stack">
-        <p v-if="ws.room.type === 'p' && ws.room.encrypted && ws.server.encryption.forcePrivate" class="help">{{ t('security.required') }}</p>
+      <template v-if="ws.room && ws.management.canManageEncryption(ws.room, true)">
+        <div v-if="replacing === ws.room.id" class="stack">
+          <Notice tone="warning">{{ t('security.keyWarning', { room: ws.room.title }) }}</Notice>
+          <FormActions :busy="busy" destructive :disabled="!ws.online" @cancel="replacing = ''" @confirm="replaceKey">
+            {{ t('security.acceptKeyReset') }}
+          </FormActions>
+        </div>
+        <ActionButton v-else :disabled="busy || !ws.online" @click="replacing = ws.room.id; changeRoom = undefined">
+          {{ t('security.newRoomKey') }}
+        </ActionButton>
+      </template>
+      <div v-if="ws.room && !replacing && ws.management.canManageEncryption(ws.room)" class="stack">
+        <p v-if="ws.room.type === 'p' && ws.room.encrypted && ws.server.encryption?.forcePrivate" class="help">{{ t('security.required') }}</p>
         <template v-else-if="changeRoom && changeRoom.id === ws.room.id && changeRoom.enabled !== ws.room.encrypted">
           <Notice tone="warning">{{ changeRoom.enabled
             ? t('security.enableHint')
@@ -151,15 +174,16 @@ onMounted(lookup)
       <template v-if="mode === 'reset'">
         <Notice tone="warning">{{ t('security.resetWarning') }}</Notice>
         <label class="field">{{ t('security.verify') }}
-          <SelectField v-model="method" :disabled="busy" @change="code = result = error = ''">
-            <option value="totp">{{ t('security.appCode') }}</option>
-            <option value="email">{{ t('security.emailCode') }}</option>
-            <option value="password">{{ t('security.accountPassword') }}</option>
-          </SelectField>
+          <SelectField v-model="method" :disabled="busy" :label="t('security.verify')" @change="code = result = error = ''"
+            :options="[
+              { value: 'totp', label: t('security.appCode') },
+              { value: 'email', label: t('security.emailCode') },
+              { value: 'password', label: t('security.accountPassword') },
+            ]"/>
         </label>
         <TextField v-model="code" :label="method === 'password' ? t('security.accountPassword') : t('common.code')"
           required type="password" :autocomplete="method === 'password' ? 'current-password' : 'one-time-code'"/>
-        <button v-if="method === 'email'" class="link" type="button" :disabled="busy || !ws.online" @click="emailCode">{{ t('security.requestEmail') }}</button>
+        <ActionButton variant="link" v-if="method === 'email'" :disabled="busy || !ws.online" @click="emailCode">{{ t('security.requestEmail') }}</ActionButton>
         <CheckField v-model="agreed" required>{{ t('security.acknowledge') }}</CheckField>
       </template>
       <template v-else>
@@ -172,7 +196,7 @@ onMounted(lookup)
         </template>
       </template>
       <div class="actions">
-        <button v-if="mode === 'locked'" class="link danger" type="button" :disabled="busy" @click="page('reset')">{{ t('security.reset') }}</button>
+        <ActionButton variant="link" v-if="mode === 'locked'" class="danger" :disabled="busy" @click="page('reset')">{{ t('security.reset') }}</ActionButton>
         <ActionButton v-if="mode === 'change' || mode === 'reset'" :disabled="busy" @click="lookup">{{ t('common.back') }}</ActionButton>
         <ActionButton :variant="mode === 'reset' ? 'negative' : 'primary'" type="submit"
           :disabled="busy || !ws.online || mode === 'reset' && !agreed">

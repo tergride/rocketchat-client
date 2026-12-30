@@ -2,6 +2,119 @@ use crate::net::{asset_response, request_error, Call, Failure, Network};
 use std::io::Write;
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
+use std::collections::{hash_map::Entry, HashMap};
+use std::sync::Mutex;
+use tokio::sync::oneshot;
+
+#[derive(Default)]
+pub struct AssetRequests(Mutex<HashMap<String, Option<oneshot::Sender<()>>>>);
+
+struct Pending<'a> {
+    requests: &'a AssetRequests,
+    id: String,
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut requests) = self.requests.0.lock() {
+            requests.remove(&self.id);
+        }
+    }
+}
+
+impl AssetRequests {
+    fn register(&self, id: String) -> Result<(Pending<'_>, oneshot::Receiver<()>), Failure> {
+        if id.is_empty() || id.len() > 64 {
+            return Err("invalid-path");
+        }
+        let mut requests = self.0.lock().map_err(|_| "busy")?;
+        let Entry::Vacant(slot) = requests.entry(id.clone()) else {
+            return Err("busy");
+        };
+        let (tx, rx) = oneshot::channel();
+        slot.insert(Some(tx));
+        Ok((Pending { requests: self, id }, rx))
+    }
+
+    fn cancel(&self, id: &str) -> Result<(), Failure> {
+        let tx = self
+            .0
+            .lock()
+            .map_err(|_| "busy")?
+            .get_mut(id)
+            .and_then(Option::take);
+        if let Some(tx) = tx {
+            let _ = tx.send(());
+        }
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub fn cancel_asset_request(
+    requests: tauri::State<'_, AssetRequests>,
+    id: String,
+) -> Result<(), Failure> {
+    requests.cancel(&id)
+}
+
+#[tauri::command]
+pub async fn asset_request(
+    net: tauri::State<'_, Network>,
+    requests: tauri::State<'_, AssetRequests>,
+    id: Option<String>,
+    call: Call,
+    limit: u64,
+    chunks: tauri::ipc::Channel<tauri::ipc::Response>,
+) -> Result<String, Failure> {
+    let Some(id) = id else {
+        return read_asset(&net, &call, limit, &chunks).await;
+    };
+    let (_pending, cancelled) = requests.register(id)?;
+    // The first empty frame acknowledges registration so even an immediate cancel is not lost.
+    chunks
+        .send(tauri::ipc::Response::new(Vec::<u8>::new()))
+        .map_err(|_| "cancelled")?;
+    tokio::select! {
+        biased;
+        _ = cancelled => Err("cancelled"),
+        result = read_asset(&net, &call, limit, &chunks) => result,
+    }
+}
+
+async fn read_asset(
+    net: &Network,
+    call: &Call,
+    limit: u64,
+    chunks: &tauri::ipc::Channel<tauri::ipc::Response>,
+) -> Result<String, Failure> {
+    let mut res = asset_response(net, call, limit).await?;
+    let mime = res
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+    let mut size = 0u64;
+    while let Some(data) = res.chunk().await.map_err(request_error)? {
+        if data.is_empty() {
+            continue;
+        }
+        size += data.len() as u64;
+        if size > limit {
+            return Err("file-too-large");
+        }
+        chunks
+            .send(tauri::ipc::Response::new(data.to_vec()))
+            .map_err(|_| "cancelled")?;
+    }
+    // IPC can deliver the command result before the last binary frame.
+    chunks
+        .send(tauri::ipc::Response::new(Vec::<u8>::new()))
+        .map_err(|_| "cancelled")?;
+    Ok(mime)
+}
+
 fn temporary_name() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -134,6 +247,27 @@ pub async fn save_asset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_only_targets_live_request_and_releases_id_on_drop() {
+        let requests = AssetRequests::default();
+        let (first, mut cancelled) = requests.register("first".into()).unwrap();
+        let (_other, mut untouched) = requests.register("other".into()).unwrap();
+        requests.cancel("first").unwrap();
+        requests.cancel("first").unwrap();
+        assert_eq!(cancelled.try_recv(), Ok(()));
+        assert_eq!(
+            untouched.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        );
+        assert!(matches!(requests.register("first".into()), Err("busy")));
+        drop(first);
+        requests.cancel("first").unwrap();
+        let (next, mut active) = requests.register("first".into()).unwrap();
+        assert_eq!(active.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        drop(next);
+        assert_eq!(active.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+    }
 
     #[test]
     fn interrupted_download_never_opens_destination() {

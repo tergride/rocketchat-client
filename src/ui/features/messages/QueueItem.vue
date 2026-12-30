@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { t, storedText } from '@/i18n'
-import { Spinner } from '@/ui/components'
+import { ActionButton, ProgressBar, Spinner } from '@/ui/components'
 import { computed, ref } from 'vue'
 import { CircleAlert, Clock3 } from '@lucide/vue'
 import type { Outgoing } from '@/domain/model'
@@ -40,12 +40,14 @@ async function commit() {
         :policy="post.secure && !post.file ? ws.server.encryption : undefined" @cancel="editing = false" @save="commit"/>
       <div v-else-if="post.text" class="pending-text">{{ post.text }}</div>
       <FileSummary v-if="post.file" :name="post.file.name" :size="post.file.size"/>
+      <ProgressBar v-if="post.file && post.status === 'sending' && !post.verify" :label="t('chat.uploading', { name: post.file.name })"
+        :value="post.progress === 100 ? null : post.progress"/>
       <div class="flex line" :class="{ danger: error }" role="status">
         <CircleAlert v-if="error" class="sm"/><Spinner v-else-if="post.status === 'sending'" class="sm"/><Clock3 v-else class="sm"/>
         {{ status }}
-        <button v-if="post.status !== 'sending' && !post.verify && !post.file?.withoutE2EE && !editing" class="link" @click="value = post.text; editing = true">{{ t('common.edit') }}</button>
-        <button v-if="error" class="link" :disabled="!ws.online" @click="ws.run(() => ws.outbox.retryNow(post.id))">{{ post.verify ? t('chat.verify') : t('common.retry') }}</button>
-        <button v-if="post.status !== 'sending' || post.file && !post.verify" class="link" @click="ws.run(() => ws.outbox.cancel(post.id))">{{ t('chat.cancelSend') }}</button>
+        <ActionButton variant="link" v-if="post.status !== 'sending' && !post.verify && !post.file?.withoutE2EE && !editing" @click="value = post.text; editing = true">{{ t('common.edit') }}</ActionButton>
+        <ActionButton variant="link" v-if="error" :disabled="!ws.online" @click="ws.run(() => ws.outbox.retryNow(post.id))">{{ post.verify ? t('chat.verify') : t('common.retry') }}</ActionButton>
+        <ActionButton variant="link" v-if="post.status !== 'sending' || post.file && !post.verify" @click="ws.run(() => ws.outbox.cancel(post.id))">{{ t('chat.cancelSend') }}</ActionButton>
       </div>
       <p v-if="post.reason && error" class="help">{{ storedText(post.reason) }}</p>
     </div>

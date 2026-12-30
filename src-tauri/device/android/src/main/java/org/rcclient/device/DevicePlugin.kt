@@ -14,7 +14,9 @@ import android.webkit.WebView
 import androidx.core.graphics.Insets
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -43,6 +45,16 @@ class TapArgs {
 }
 
 @InvokeArg
+class VideoArgs {
+    var fullscreen: Boolean = false
+}
+
+@InvokeArg
+class StatusArgs {
+    var diagnostics: Boolean = false
+}
+
+@InvokeArg
 class BackgroundArgs {
     var enable: Boolean = false
     lateinit var channel: String
@@ -53,6 +65,33 @@ class BackgroundArgs {
 class DevicePlugin(private val activity: Activity) : Plugin(activity) {
     private val notices = MessageNotices(activity)
     private var taps: Channel? = null
+    private var barBehavior: Int? = null
+
+    @Command
+    fun videoFullscreen(invoke: Invoke) {
+        val fullscreen = invoke.parseArgs(VideoArgs::class.java).fullscreen
+        activity.runOnUiThread {
+            try {
+                val window = activity.window
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (fullscreen) {
+                    if (barBehavior == null) barBehavior = controller.systemBarsBehavior
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.systemBars())
+                } else {
+                    barBehavior?.let {
+                        controller.systemBarsBehavior = it
+                        controller.show(WindowInsetsCompat.Type.systemBars())
+                        barBehavior = null
+                    }
+                }
+                ViewCompat.requestApplyInsets(activity.findViewById<View>(android.R.id.content))
+                invoke.resolve()
+            } catch (_: Exception) {
+                invoke.reject("device-unavailable")
+            }
+        }
+    }
 
     @Command
     fun watchTaps(invoke: Invoke) {
@@ -91,7 +130,8 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun clearNotices(invoke: Invoke) {
         try {
-            notices.clear(invoke.parseArgs(NoticeArgs::class.java).account)
+            val args = invoke.parseArgs(NoticeArgs::class.java)
+            notices.clear(args.account, args.ids)
             invoke.resolve()
         } catch (_: Exception) {
             invoke.reject("notification-unavailable")
@@ -129,9 +169,12 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
             // Older WebViews don't forward navigation-bar insets to CSS. Apply them exactly once.
             ViewCompat.setOnApplyWindowInsetsListener(root) { view, incoming ->
                 val types = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
-                val safe = incoming.getInsets(types)
+                // Let the picture extend behind the camera cutout. Only the controls need safe edges.
+                val immersive = barBehavior != null
+                val safe = if (immersive) Insets.NONE else incoming.getInsets(types)
                 view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-                WindowInsetsCompat.Builder(incoming).setInsets(types, Insets.NONE).build()
+                val consumed = if (immersive) WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime() else types
+                WindowInsetsCompat.Builder(incoming).setInsets(consumed, Insets.NONE).build()
             }
             ViewCompat.requestApplyInsets(root)
         }
@@ -239,6 +282,16 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
             val result = JSObject()
             result.put("network", networkType())
             result.put("locked", activity.getSystemService(KeyguardManager::class.java).isDeviceLocked)
+            if (invoke.parseArgs(StatusArgs::class.java).diagnostics) {
+                val delivery = JSObject()
+                delivery.put("enabled", notices.enabled())
+                delivery.put("messagesBlocked", notices.blocked(false))
+                delivery.put("silentBlocked", notices.blocked(true))
+                delivery.put("service", ConnectionService.running)
+                delivery.put("restricted", activity.getSystemService(ConnectivityManager::class.java)
+                    .restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED)
+                result.put("delivery", delivery)
+            }
             invoke.resolve(result)
         } catch (_: Exception) {
             invoke.reject("device-unavailable")

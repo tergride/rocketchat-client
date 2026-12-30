@@ -4,10 +4,10 @@ import { Credentials } from '../src/storage/secure'
 import { expect, test, vi } from 'vitest'
 import { Workspace } from '../src/app/sessions/workspace'
 import { attachment, invalidateDownloads, saveAttachment } from '../src/app/messages/media'
-import { DemoClient, demoServer } from '../src/demo/workspace'
+import { RocketClient } from '../src/rocket/client'
 import type { Attachment, Page } from '../src/domain/model'
 import { accountDefaults, defaults } from '../src/domain/settings'
-import { message, room, user } from './fixtures'
+import { message, room, server, user } from './fixtures'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -19,8 +19,8 @@ function deferred<T>() {
 function workspace(disk?: AccountStorage) {
   const notice = vi.fn()
   const ws = new Workspace({
-    identity: { key: 'example', user, server: { ...demoServer }, preference: 'default' },
-    disk, client: new DemoClient(), demo: true, settings: accountDefaults(), preferences: defaults(),
+    identity: { key: 'example', user, server: { ...server }, preference: 'default' },
+    disk, client: new RocketClient(server, { userId: user.id, token: 'test' }, user), settings: accountDefaults(), preferences: defaults(),
     notice, saved: vi.fn(), notify: vi.fn(), expired: vi.fn(), storageChanged: vi.fn(),
   })
   ws.state.connection = 'live'
@@ -58,6 +58,64 @@ test.each(['early', 'late', 'error'])('reopening a thread rejects stale %s compl
   await ws.threads.moreThread()
   expect(thread.mock.calls.map(([, offset]) => offset)).toEqual([0, 0, 1])
   ws.stop()
+})
+
+test('closing one viewer keeps the shared transfer alive and isolates late progress and retry', async () => {
+  const { ws } = workspace()
+  const file: Attachment = { type: 'video/webm', name: 'clip.webm', size: 15, kind: 'video', url: '/clip' }
+  const first = new AbortController()
+  const other = new AbortController()
+  const progress = vi.fn()
+  const state = deferred<Blob>()
+  const api = vi.spyOn(ws.client, 'asset').mockReturnValue(state.promise)
+  const read = (signal: AbortSignal) => attachment(ws, 'general', file, false, 0, { signal, progress })
+  const one = read(first.signal)
+  await Promise.resolve()
+  const shared = api.mock.calls[0]![2]!
+  shared.progress!(4)
+  const two = read(other.signal)
+  await Promise.resolve()
+  expect(progress.mock.calls).toEqual([[4], [4]])
+  first.abort()
+  await expect(one).rejects.toMatchObject({ reason: 'cancel' })
+  expect(shared.signal.aborted).toBe(false)
+  shared.progress!(7)
+  expect(progress.mock.calls).toEqual([[4], [4], [7]])
+  expect(api).toHaveBeenCalledOnce()
+  other.abort()
+  await expect(two).rejects.toMatchObject({ reason: 'cancel' })
+  expect(shared.signal.aborted).toBe(true)
+  const retry = deferred<Blob>()
+  api.mockReturnValueOnce(retry.promise)
+  const fresh = read(new AbortController().signal)
+  await Promise.resolve()
+  state.resolve(new Blob(['old']))
+  shared.progress!(15)
+  await Promise.resolve()
+  const save = attachment(ws, 'general', file, false)
+  const fileData = new Blob(['fresh'])
+  retry.resolve(fileData)
+  await expect(fresh).resolves.toBe(fileData)
+  await expect(save).resolves.toBe(fileData)
+  expect(api).toHaveBeenCalledTimes(2)
+  expect(progress).toHaveBeenCalledTimes(3)
+  ws.stop()
+})
+
+test('room access revocation and session shutdown stop only affected media, without waiting for a response', async () => {
+  const { ws } = workspace()
+  ws.state.rooms.push(room('another'))
+  const file: Attachment = { type: 'image/png', name: 'a.png', size: 2, kind: 'image', url: '/a.png' }
+  const api = vi.spyOn(ws.client, 'asset').mockReturnValue(deferred<Blob>().promise)
+  const first = attachment(ws, 'general', file, true, 1)
+  const second = attachment(ws, 'another', file, false)
+  await Promise.resolve()
+  ws.invalidateRoomMedia('general')
+  await expect(first).rejects.toMatchObject({ reason: 'cancel' })
+  expect(api.mock.calls.map(call => call[2]?.signal.aborted)).toEqual([true, false])
+  ws.stop()
+  await expect(second).rejects.toMatchObject({ reason: 'cancel' })
+  expect(api.mock.calls[1]![2]?.signal.aborted).toBe(true)
 })
 
 test('clearing one media category detaches its pending download only for that session', async () => {
@@ -202,4 +260,27 @@ test('offline search and thread replies use older cached pages without loading t
     ws.stop()
     await db.close()
   }
+})
+
+test('read events survive stale history, respect the room boundary, thread and timeline mirror', async () => {
+  const { ws } = workspace()
+  const records = [
+    message('a', { unread: true }), message('b', { unread: true, thread: 'x' }),
+    message('c', { unread: true, thread: 'y', mirror: true }), message('d', { unread: true, thread: 'y' }),
+    message('e', { unread: true, time: 1100 }),
+  ]
+  ws.feeds.messages.set('general', records)
+  const flags = () => Object.fromEntries(ws.messages.map(m => [m.id, m.unread]))
+  await ws.feeds.read({ rid: 'other', until: 2000 })
+  expect(ws.messages).toBe(records)
+  await ws.feeds.read({ rid: 'general', until: 1100 })
+  expect(flags()).toEqual({ a: false, b: true, c: false, d: true, e: true })
+  await ws.feeds.read({ rid: 'general', thread: 'x', until: 1200 })
+  await ws.feeds.read({ rid: 'general', thread: 'x', until: 900 })
+  await ws.feeds.apply('general', { updated: [...records, message('f', { unread: true, time: 1100, thread: 'x' })], deleted: [] })
+  expect(flags()).toEqual({ a: false, b: false, c: false, d: true, e: true, f: false })
+  ws.feeds.reset('general')
+  await ws.feeds.apply('general', { updated: [message('a', { unread: true })], deleted: [] })
+  expect(flags()).toEqual({ a: true })
+  ws.stop()
 })

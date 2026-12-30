@@ -1,3 +1,4 @@
+import type { OwnershipChange } from './security'
 import type { TextKey } from '../i18n/catalog'
 
 export type Reason = 'offline' | 'redirect' | 'denied' | 'expired' | 'unsupported' | 'invalid' | 'large'
@@ -26,7 +27,8 @@ const descriptions: Record<Reason, TextKey> = {
 
 export class ClientError extends Error {
   readonly key: TextKey
-  factor?: 'email' | 'totp'
+  ownership?: OwnershipChange
+  factor?: 'email' | 'totp' | 'password'
   constructor(public readonly reason: Reason, explanation?: TextKey, public readonly retryMs?: number) {
     super(explanation ?? descriptions[reason])
     this.key = explanation ?? descriptions[reason]

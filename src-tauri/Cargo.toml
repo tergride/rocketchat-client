@@ -45,9 +45,14 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_RemoteDesktop"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
+webkit2gtk = { version = "=3.1.0", features = ["v2_16"] }
 keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSBundle", "NSEnumerator", "NSObject", "NSString", "NSArray", "NSError"] }
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 keyring = { version = "3.6.3", features = ["apple-native"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFString", "CFNumber"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGSession"] }

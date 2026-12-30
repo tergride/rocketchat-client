@@ -22,17 +22,27 @@ const profile = v.object({
   settings: accountSettings,
   identity: v.object({
     key: required, preference,
+    required: v.optional(v.picklist(['username', 'password', 'factor'])),
     user: v.object({
       id: required, name: v.string(), username: required,
       status: v.optional(v.picklist(['online', 'busy', 'away', 'offline'])),
     }),
     server: v.object({
       url: required, name: v.string(), version: required, build: v.optional(v.string()),
-      loginForm: v.boolean(), ldap: v.boolean(), readOnly: v.optional(v.boolean()),
-      threadDefault: preference, maxMessage: v.number(), maxFile: v.number(),
+      messageRules: v.fallback(v.optional(v.object({
+        edit: v.boolean(), remove: v.boolean(), pin: v.boolean(), star: v.boolean(),
+        editMinutes: v.number(), deleteMinutes: v.number(), upload: v.boolean(), direct: v.boolean(),
+        video: v.boolean(), audio: v.boolean(), allow: v.array(v.string()), deny: v.array(v.string()),
+      })), undefined),
+      convertLongText: v.optional(v.boolean()), shareLocation: v.optional(v.boolean()),
+      katex: v.optional(v.object({ parenthesis: v.boolean(), dollar: v.boolean() })),
+      hiddenEvents: v.optional(v.array(v.string())), retention: v.optional(v.boolean()),
+      loginForm: v.boolean(), readOnly: v.optional(v.boolean()),
+      receipts: v.optional(v.boolean()), receiptDetails: v.optional(v.boolean()), translate: v.optional(v.boolean()),
+      threadDefault: preference, directLimit: v.optional(v.number()), selfDM: v.optional(v.boolean()), maxMessage: v.number(), maxFile: v.number(),
       threads: v.boolean(), discussions: v.optional(v.boolean()),
       encryption: v.optional(v.object({
-        enabled: v.boolean(), defaultPrivate: v.boolean(), forcePrivate: v.boolean(), files: v.boolean(),
+        enabled: v.boolean(), disabledByServer: v.optional(v.boolean()), defaultPrivate: v.boolean(), forcePrivate: v.boolean(), files: v.boolean(),
         allowUnencrypted: v.optional(v.boolean()), mentions: v.optional(v.boolean()),
       })),
     }),
@@ -91,7 +101,7 @@ export class AccountRegistry {
 
   save(selected: string, profiles: Profile[]) {
     if (!this.writable) return this.pending
-    const accounts = profiles.filter(p => p.identity.key !== 'demo').map(p => ({
+    const accounts = profiles.map(p => ({
       ...p, identity: { ...p.identity, user: { ...p.identity.user, statusText: undefined } },
     }))
     const raw = JSON.stringify({ version: 2, revision: ++this.revision, selected, accounts })
